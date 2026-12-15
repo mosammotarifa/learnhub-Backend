@@ -1,14 +1,15 @@
 import type { RequestHandler } from "express";
-import { ObjectId } from "mongodb";
 import { createTeacherApplicationSchema, reviewTeacherApplicationSchema } from "../validations/teacher-application.validation.js";
 import { AppError } from "../utils/app-error.js";
 import { getDatabase } from "../config/db.js";
 import { TeacherApplication } from "../types/teacher.application.type.js";
 import { sendResponse } from "../utils/api-response.js";
+import { parseObjectId } from "../utils/object-id.js";
 
 export const createTeacherApplicationController = (): {
   submitApplication: RequestHandler;
   getApplications: RequestHandler;
+  reviewApplication: RequestHandler;
 } => {
   const submitApplication: RequestHandler = async (req, res, next) => {
     try {
@@ -27,9 +28,7 @@ export const createTeacherApplicationController = (): {
         throw new AppError("Authentication required", 401);
       }
 
-      if (!ObjectId.isValid(req.user.id)) {
-        throw new AppError("Invalid user ID", 400);
-      }
+      const userObjectId = parseObjectId(req.user.id, "user ID");
 
       if (req.user.role !== "student") {
         throw new AppError("Only students can apply to become teachers", 403);
@@ -73,7 +72,7 @@ export const createTeacherApplicationController = (): {
       await applicationCollection.insertOne(application as TeacherApplication);
 
       await database.collection("user").updateOne(
-        { _id: new ObjectId(req.user.id) },
+        { _id: userObjectId },
         {
           $set: {
             teacherApprovalStatus: "pending",
@@ -123,11 +122,10 @@ const reviewApplication: RequestHandler = async (req, res, next) => {
       return;
     }
 
-    const { applicationId } = req.params;
-
-    if (!ObjectId.isValid(applicationId)) {
-      throw new AppError("Invalid application ID", 400);
-    }
+    const applicationObjectId = parseObjectId(
+      req.params.applicationId,
+      "application ID",
+    );
 
     const database = getDatabase();
     const applications = database.collection<TeacherApplication>(
@@ -135,7 +133,7 @@ const reviewApplication: RequestHandler = async (req, res, next) => {
     );
 
     const application = await applications.findOne({
-      _id: new ObjectId(applicationId),
+      _id: applicationObjectId,
       status: "pending",
     });
 
@@ -166,31 +164,21 @@ const reviewApplication: RequestHandler = async (req, res, next) => {
       throw new AppError("Application has already been reviewed", 409);
     }
 
-    if (status === "approved") {
-      await database.collection("user").updateOne(
-        { _id: application.userId },
-        {
-          $set: {
-            role: "teacher",
-            teacherApprovalStatus: "approved",
-            updatedAt: now,
-          },
+    const applicantObjectId = parseObjectId(application.userId, "user ID");
+
+    await database.collection("user").updateOne(
+      { _id: applicantObjectId },
+      {
+        $set: {
+          ...(status === "approved" ? { role: "teacher" } : {}),
+          teacherApprovalStatus: status,
+          updatedAt: now,
         },
-      );
-    } else {
-      await database.collection("user").updateOne(
-        { _id: application.userId },
-        {
-          $set: {
-            teacherApprovalStatus: "rejected",
-            updatedAt: now,
-          },
-        },
-      );
-    }
+      },
+    );
 
     sendResponse(res, 200, `Teacher application ${status} successfully`, {
-      applicationId,
+      applicationId: applicationObjectId.toHexString(),
       status,
     });
   } catch (error) {

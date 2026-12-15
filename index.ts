@@ -1,8 +1,9 @@
+import process from "node:process";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import { env } from "node:process";
+import { env } from "./src/config/env.js";
 import { notFoundHandler } from "./src/middlewares/not-found.middleware.js";
 import { errorHandler } from "./src/middlewares/global-error.middleware.js";
 import { toNodeHandler } from "better-auth/node";
@@ -10,8 +11,8 @@ import { createAuth } from "./src/lib/auth.js";
 import { connectDatabase } from "./src/config/db.js";
 import { createUserRoutes } from "./src/routes/user.route.js";
 import { createTeacherApplicationRoutes } from "./src/routes/teacher-application.route.js";
-
-;
+import { createCategoryRoutes } from "./src/routes/category.route.js";
+import { createCourseRoutes } from "./src/routes/course.route.js";
 
 const startServer = async (): Promise<void> => {
   // 1. Connect MongoDB
@@ -37,18 +38,20 @@ const startServer = async (): Promise<void> => {
   // 6. Request logging
   app.use(morgan("dev"));
 
+  // 7. Better Auth routes (before body parsers)
+  app.all("/api/auth/*splat", toNodeHandler(auth));
+
   // 8. Body parsing
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
-
-  // 7. Better Auth routes (before body parsers)
-  app.all("/api/auth/*splat", toNodeHandler(auth));
 
   // 9. API versioning
   const apiRouter = express.Router();
   app.use("/api/v1", apiRouter);
   apiRouter.use("/users", createUserRoutes(auth));
   apiRouter.use("/teacher-applications", createTeacherApplicationRoutes(auth));
+  apiRouter.use("/categories", createCategoryRoutes(auth));
+  apiRouter.use("/courses", createCourseRoutes(auth));
   // 10. Not-found middleware
   app.use(notFoundHandler);
 
