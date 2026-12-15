@@ -1,4 +1,3 @@
-
 import type { RequestHandler } from "express";
 import { ObjectId } from "mongodb";
 import { createCourseSchema } from "../validations/course.validator.js";
@@ -6,12 +5,26 @@ import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { Course } from "../types/course.type.js";
 import { sendResponse } from "../utils/api-response.js";
-import { updateCourseSchema } from "../validations/category.validation.js";
-
-
+import { parseObjectId } from "../utils/object-id.js";
+import {
+  reviewCourseSchema,
+  updateCourseSchema,
+} from "../validations/category.validation.js";
 
 export const createCourseController = (): {
   createCourse: RequestHandler;
+  updateCourse: RequestHandler;
+  submitCourse: RequestHandler;
+  reviewCourse: RequestHandler;
+  publishCourse: RequestHandler;
+  archiveCourse: RequestHandler;
+  deleteCourse: RequestHandler;
+  restoreCourse: RequestHandler;
+  getMyCourses: RequestHandler;
+  getPublishedCourses: RequestHandler;
+  getCourseBySlug: RequestHandler;
+  getPendingCourses: RequestHandler;
+  getAllCourses: RequestHandler;
 } => {
   const createCourse: RequestHandler = async (req, res, next) => {
     try {
@@ -74,6 +87,8 @@ export const createCourseController = (): {
 
         status: "draft",
         rejectionReason: null,
+        reviewedBy: null,
+        reviewedAt: null,
 
         isDeleted: false,
 
@@ -102,12 +117,9 @@ export const createCourseController = (): {
         return;
       }
 
-      if (!ObjectId.isValid(req.params.courseId)) {
-        throw new AppError("Invalid course ID", 400);
-      }
+      const courseId = parseObjectId(req.params.courseId, "course ID");
 
       const courses = getDatabase().collection<Course>("courses");
-      const courseId = new ObjectId(req.params.courseId);
 
       const course = await courses.findOne({
         _id: courseId,
@@ -126,13 +138,13 @@ export const createCourseController = (): {
         );
       }
 
-      const data = validation.data;
+      const { categoryId, ...rest } = validation.data;
 
-      if (data.categoryId) {
+      if (categoryId) {
         const category = await getDatabase()
           .collection("categories")
           .findOne({
-            _id: new ObjectId(data.categoryId),
+            _id: new ObjectId(categoryId),
             status: "active",
             isDeleted: false,
           });
@@ -142,9 +154,9 @@ export const createCourseController = (): {
         }
       }
 
-      if (data.slug) {
+      if (rest.slug) {
         const existingCourse = await courses.findOne({
-          slug: data.slug,
+          slug: rest.slug,
           _id: { $ne: courseId },
         });
 
@@ -153,78 +165,387 @@ export const createCourseController = (): {
         }
       }
 
-      const updateData = {
-        ...data,
-        ...(data.categoryId
-          ? { categoryId: new ObjectId(data.categoryId) }
-          : {}),
+      const updateData: Partial<Course> = {
+        ...rest,
+        ...(categoryId ? { categoryId: new ObjectId(categoryId) } : {}),
         updatedAt: new Date(),
       };
 
-      await courses.updateOne(
-        { _id: courseId },
-        { $set: updateData },
-      );
+      await courses.updateOne({ _id: courseId }, { $set: updateData });
 
       const updatedCourse = await courses.findOne({ _id: courseId });
+
+      sendResponse(res, 200, "Course updated successfully", updatedCourse);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const submitCourse: RequestHandler = async (req, res, next) => {
+    try {
+      const courseId = parseObjectId(req.params.courseId, "course ID");
+
+      const courses = getDatabase().collection<Course>("courses");
+
+      const course = await courses.findOne({
+        _id: courseId,
+        teacherId: req.user!.id,
+        isDeleted: false,
+      });
+
+      if (!course) {
+        throw new AppError("Course not found", 404);
+      }
+
+      if (!["draft", "rejected"].includes(course.status)) {
+        throw new AppError(
+          "Only draft or rejected courses can be submitted",
+          400,
+        );
+      }
+
+      await courses.updateOne(
+        { _id: course._id, status: course.status },
+        {
+          $set: {
+            status: "pending",
+            rejectionReason: null,
+            updatedAt: new Date(),
+          },
+        },
+      );
 
       sendResponse(
         res,
         200,
-        "Course updated successfully",
-        updatedCourse,
+        "Course submitted for admin approval successfully",
+        { courseId: course._id, status: "pending" },
       );
     } catch (error) {
       next(error);
     }
   };
 
-const submitCourse: RequestHandler = async (req, res, next) => {
-  try {
-    if (!ObjectId.isValid(req.params.courseId)) {
-      throw new AppError("Invalid course ID", 400);
-    }
+  const reviewCourse: RequestHandler = async (req, res, next) => {
+    try {
+      const validation = reviewCourseSchema.safeParse(req.body);
 
-    const courses = getDatabase().collection<Course>("courses");
+      if (!validation.success) {
+        res.status(400).json({
+          success: false,
+          message: "Validation failed",
+          errors: validation.error.issues,
+        });
+        return;
+      }
 
-    const course = await courses.findOne({
-      _id: new ObjectId(req.params.courseId),
-      teacherId: req.user!.id,
-      isDeleted: false,
-    });
+      const courseId = parseObjectId(req.params.courseId, "course ID");
 
-    if (!course) {
-      throw new AppError("Course not found", 404);
-    }
+      const courses = getDatabase().collection<Course>("courses");
 
-    if (!["draft", "rejected"].includes(course.status)) {
-      throw new AppError(
-        "Only draft or rejected courses can be submitted",
-        400,
-      );
-    }
+      const course = await courses.findOne({
+        _id: courseId,
+        isDeleted: false,
+      });
 
-    await courses.updateOne(
-      { _id: course._id, status: course.status },
-      {
-        $set: {
-          status: "pending",
-          rejectionReason: null,
-          updatedAt: new Date(),
+      if (!course) {
+        throw new AppError("Course not found", 404);
+      }
+
+      if (course.status !== "pending") {
+        throw new AppError("Only pending courses can be reviewed", 400);
+      }
+
+      const data = validation.data;
+
+      await courses.updateOne(
+        { _id: courseId, status: "pending" },
+        {
+          $set: {
+            status: data.status,
+            rejectionReason:
+              data.status === "rejected" ? data.rejectionReason : null,
+            reviewedBy: req.user!.id,
+            reviewedAt: new Date(),
+            updatedAt: new Date(),
+          },
         },
-      },
-    );
+      );
 
-    sendResponse(
-      res,
-      200,
-      "Course submitted for admin approval successfully",
-      { courseId: course._id, status: "pending" },
-    );
-  } catch (error) {
-    next(error);
-  }
-};
+      sendResponse(
+        res,
+        200,
+        data.status === "approved"
+          ? "Course approved successfully"
+          : "Course rejected successfully",
+        {
+          courseId,
+          status: data.status,
+        },
+      );
+    } catch (error) {
+      next(error);
+    }
+  };
 
- return { createCourse, updateCourse, submitCourse };
+  const publishCourse: RequestHandler = async (req, res, next) => {
+    try {
+      const courseId = parseObjectId(req.params.courseId, "course ID");
+
+      const courses = getDatabase().collection<Course>("courses");
+
+      const result = await courses.updateOne(
+        {
+          _id: courseId,
+          teacherId: req.user!.id,
+          status: "approved",
+          isDeleted: false,
+        },
+        {
+          $set: {
+            status: "published",
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (result.matchedCount === 0) {
+        throw new AppError(
+          "Course not found or not approved for publishing",
+          400,
+        );
+      }
+
+      sendResponse(res, 200, "Course published successfully", {
+        courseId,
+        status: "published",
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const archiveCourse: RequestHandler = async (req, res, next) => {
+    try {
+      const courseId = parseObjectId(req.params.courseId, "course ID");
+
+      const courses = getDatabase().collection<Course>("courses");
+
+      const result = await courses.updateOne(
+        {
+          _id: courseId,
+          teacherId: req.user!.id,
+          status: "published",
+          isDeleted: false,
+        },
+        {
+          $set: {
+            status: "archived",
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (result.matchedCount === 0) {
+        throw new AppError(
+          "Published course not found or you are not its owner",
+          404,
+        );
+      }
+
+      sendResponse(res, 200, "Course archived successfully", {
+        courseId,
+        status: "archived",
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const deleteCourse: RequestHandler = async (req, res, next) => {
+    try {
+      const courseId = parseObjectId(req.params.courseId, "course ID");
+
+      const courses = getDatabase().collection<Course>("courses");
+
+      const result = await courses.updateOne(
+        {
+          _id: courseId,
+          teacherId: req.user!.id,
+          status: { $in: ["draft", "rejected", "archived"] },
+          isDeleted: false,
+        },
+        {
+          $set: {
+            isDeleted: true,
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (result.matchedCount === 0) {
+        throw new AppError(
+          "Course not found or cannot be deleted in its current status",
+          404,
+        );
+      }
+
+      sendResponse(res, 200, "Course deleted successfully", {
+        courseId: courseId.toHexString(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const restoreCourse: RequestHandler = async (req, res, next) => {
+    try {
+      const courseId = parseObjectId(req.params.courseId, "course ID");
+
+      const courses = getDatabase().collection<Course>("courses");
+
+      const result = await courses.updateOne(
+        {
+          _id: courseId,
+          teacherId: req.user!.id,
+          isDeleted: true,
+        },
+        {
+          $set: {
+            isDeleted: false,
+            updatedAt: new Date(),
+          },
+        },
+      );
+
+      if (result.matchedCount === 0) {
+        throw new AppError("Deleted course not found", 404);
+      }
+
+      sendResponse(res, 200, "Course restored successfully", {
+        courseId: courseId.toHexString(),
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const getMyCourses: RequestHandler = async (req, res, next) => {
+    try {
+      const courses = getDatabase().collection<Course>("courses");
+
+      const myCourses = await courses
+        .find({
+          teacherId: req.user!.id,
+          isDeleted: false,
+        })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      sendResponse(res, 200, "Your courses retrieved successfully", myCourses);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const getPublishedCourses: RequestHandler = async (_req, res, next) => {
+    try {
+      const courses = getDatabase().collection<Course>("courses");
+
+      const publishedCourses = await courses
+        .find({
+          status: "published",
+          isDeleted: false,
+        })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      sendResponse(
+        res,
+        200,
+        "Published courses retrieved successfully",
+        publishedCourses,
+      );
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const getCourseBySlug: RequestHandler = async (req, res, next) => {
+    try {
+      const { slug } = req.params;
+
+      if (typeof slug !== "string") {
+        throw new AppError("Invalid course slug", 400);
+      }
+
+      const course = await getDatabase().collection<Course>("courses").findOne({
+        slug,
+        status: "published",
+        isDeleted: false,
+      });
+
+      if (!course) {
+        throw new AppError("Course not found", 404);
+      }
+
+      sendResponse(res, 200, "Course details retrieved successfully", course);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const getPendingCourses: RequestHandler = async (_req, res, next) => {
+    try {
+      const courses = getDatabase().collection<Course>("courses");
+
+      const pendingCourses = await courses
+        .find({
+          status: "pending",
+          isDeleted: false,
+        })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      sendResponse(
+        res,
+        200,
+        "Pending courses retrieved successfully",
+        pendingCourses,
+      );
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  const getAllCourses: RequestHandler = async (_req, res, next) => {
+    try {
+      const courses = getDatabase().collection<Course>("courses");
+
+      const allCourses = await courses
+        .find({ isDeleted: false })
+        .sort({ createdAt: -1 })
+        .toArray();
+
+      sendResponse(res, 200, "All courses retrieved successfully", allCourses);
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  return {
+    createCourse,
+    updateCourse,
+    submitCourse,
+    reviewCourse,
+    publishCourse,
+    archiveCourse,
+    deleteCourse,
+    restoreCourse,
+    getMyCourses,
+    getPublishedCourses,
+    getCourseBySlug,
+    getPendingCourses,
+    getAllCourses,
+  };
 };

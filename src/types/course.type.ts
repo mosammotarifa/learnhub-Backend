@@ -27,6 +27,8 @@ export interface Course {
 
   status: CourseStatus;
   rejectionReason: string | null;
+  reviewedBy: string | null;
+reviewedAt: Date | null;
 
   isDeleted: boolean;
 
