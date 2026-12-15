@@ -15,6 +15,8 @@ import { createCategoryRoutes } from "./src/routes/category.route.js";
 import { createCourseRoutes } from "./src/routes/course.route.js";
 import { createSectionRoutes } from "./src/routes/section.route.js";
 import { createLessonRoutes } from "./src/routes/lesson.route.js";
+import { createOrderRoutes } from "./src/routes/order.route.js";
+import { createPaymentRoutes } from "./src/routes/payment.route.js";
 
 const startServer = async (): Promise<void> => {
   // 1. Connect MongoDB
@@ -56,6 +58,8 @@ const startServer = async (): Promise<void> => {
   apiRouter.use("/courses", createCourseRoutes(auth));
   apiRouter.use("/sections", createSectionRoutes(auth));
   apiRouter.use("/lessons", createLessonRoutes(auth));
+  apiRouter.use("/orders", createOrderRoutes(auth));
+  apiRouter.use("/payments", createPaymentRoutes(auth));
   // 10. Not-found middleware
   app.use(notFoundHandler);
 

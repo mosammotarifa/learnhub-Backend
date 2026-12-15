@@ -7,10 +7,10 @@ import {
   updateLesson,
   deleteLesson,
   restoreLesson,
-} from "./lesson.controller.js";
+} from "../controllers/lessons.controller.js";
 
-import { authenticate } from "../../middlewares/auth.middleware.js";
-import { requireApprovedTeacher } from "../../middlewares/teacher.middleware.js";
+import { authenticate } from "../middlewares/auth.middleware.js";
+import { requireApprovedTeacher } from "../middlewares/approved-teacher.middleware.js";
 
 export const createLessonRoutes = (
   auth: Parameters<typeof authenticate>[0],

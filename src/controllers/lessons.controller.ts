@@ -7,17 +7,10 @@ import { Section } from "../types/section.type.js";
 import { Course } from "../types/course.type.js";
 import { createLessonSchema, updateLessonSchema } from "../validations/lesson.validation.js";
 import { Lesson } from "../types/lesson.type.js";
+import { parseObjectId } from "../utils/object-id.js";
 
 
 const db = () => getDatabase();
-
-const getObjectId = (id: string, field: string): ObjectId => {
-  if (!ObjectId.isValid(id)) {
-    throw new AppError(`Invalid ${field}`, 400);
-  }
-
-  return new ObjectId(id);
-};
 
 const getEditableSection = async (
   sectionId: ObjectId,
@@ -59,7 +52,7 @@ const getEditableSection = async (
 
 // Create lesson
 export const createLesson: RequestHandler = async (req, res) => {
-  const sectionId = getObjectId(req.params.sectionId, "section ID");
+  const sectionId = parseObjectId(req.params.sectionId, "section ID");
   const teacherId = req.user!.id;
 
   const section = await getEditableSection(sectionId, teacherId);
@@ -67,7 +60,12 @@ export const createLesson: RequestHandler = async (req, res) => {
   const parsed = createLessonSchema.safeParse(req.body);
 
   if (!parsed.success) {
-    throw new AppError("Validation failed", 400, parsed.error.issues);
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
   }
 
   const lessons = db().collection<Lesson>("lessons");
@@ -106,7 +104,7 @@ export const createLesson: RequestHandler = async (req, res) => {
 
 // Get lessons for the owning teacher
 export const getSectionLessons: RequestHandler = async (req, res) => {
-  const sectionId = getObjectId(req.params.sectionId, "section ID");
+  const sectionId = parseObjectId(req.params.sectionId, "section ID");
   const teacherId = req.user!.id;
 
   await getEditableSection(sectionId, teacherId);
@@ -130,7 +128,7 @@ export const getSectionLessons: RequestHandler = async (req, res) => {
 
 // Update lesson
 export const updateLesson: RequestHandler = async (req, res) => {
-  const lessonId = getObjectId(req.params.lessonId, "lesson ID");
+  const lessonId = parseObjectId(req.params.lessonId, "lesson ID");
   const teacherId = req.user!.id;
 
   const lessons = db().collection<Lesson>("lessons");
@@ -150,7 +148,12 @@ export const updateLesson: RequestHandler = async (req, res) => {
   const parsed = updateLessonSchema.safeParse(req.body);
 
   if (!parsed.success) {
-    throw new AppError("Validation failed", 400, parsed.error.issues);
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
   }
 
   if (parsed.data.order !== undefined) {
@@ -182,7 +185,7 @@ export const updateLesson: RequestHandler = async (req, res) => {
 
 // Soft delete lesson
 export const deleteLesson: RequestHandler = async (req, res) => {
-  const lessonId = getObjectId(req.params.lessonId, "lesson ID");
+  const lessonId = parseObjectId(req.params.lessonId, "lesson ID");
   const teacherId = req.user!.id;
 
   const lessons = db().collection<Lesson>("lessons");
@@ -212,7 +215,7 @@ export const deleteLesson: RequestHandler = async (req, res) => {
 
 // Restore lesson
 export const restoreLesson: RequestHandler = async (req, res) => {
-  const lessonId = getObjectId(req.params.lessonId, "lesson ID");
+  const lessonId = parseObjectId(req.params.lessonId, "lesson ID");
   const teacherId = req.user!.id;
 
   const lessons = db().collection<Lesson>("lessons");

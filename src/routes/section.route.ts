@@ -6,10 +6,10 @@ import {
   updateSection,
   deleteSection,
   restoreSection,
-} from "./section.controller.js";
+} from "../controllers/section.controller.js";
 
-import { authenticate } from "../../middlewares/auth.middleware.js";
-import { requireApprovedTeacher } from "../../middlewares/teacher.middleware.js";
+import { authenticate } from "../middlewares/auth.middleware.js";
+import { requireApprovedTeacher } from "../middlewares/approved-teacher.middleware.js";
 
 export const createSectionRoutes = (auth: Parameters<typeof authenticate>[0]) => {
   const router = Router();

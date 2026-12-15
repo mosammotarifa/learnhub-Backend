@@ -14,6 +14,7 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1),
 
   DB_NAME: z.string().min(1),
+  STRIPE_CURRENCY: z.string().default("usd"),
   
   BETTER_AUTH_URL: z.url(),
 
