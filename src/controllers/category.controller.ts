@@ -1,5 +1,6 @@
 import type { RequestHandler } from "express";
 import {
+  categoryQuerySchema,
   createCategorySchema,
   updateCategorySchema,
   updateCategoryStatusSchema,
@@ -9,6 +10,7 @@ import { Category } from "../types/category.type.js";
 import { AppError } from "../utils/app-error.js";
 import { sendResponse } from "../utils/api-response.js";
 import { parseObjectId } from "../utils/object-id.js";
+import { buildPaginationMeta } from "../utils/pagination.js";
 
 export const createCategoryController = (): {
   createCategory: RequestHandler;
@@ -62,21 +64,45 @@ export const createCategoryController = (): {
       next(error);
     }
   };
-const getCategories: RequestHandler = async (_req, res, next) => {
+const getCategories: RequestHandler = async (req, res, next) => {
   try {
-    const database = getDatabase();
+    const validation = categoryQuerySchema.safeParse(req.query);
 
-    const categories = await database
-      .collection<Category>("categories")
-      .find({ isDeleted: false })
-      .sort({ createdAt: -1 })
-      .toArray();
+    if (!validation.success) {
+      res.status(400).json({
+        success: false,
+        message: "Validation failed",
+        errors: validation.error.issues,
+      });
+      return;
+    }
+
+    const { page, limit, status } = validation.data;
+    const database = getDatabase();
+    const filter = {
+      isDeleted: false,
+      ...(status !== "all" ? { status } : {}),
+    };
+
+    const [categories, total] = await Promise.all([
+      database
+        .collection<Category>("categories")
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
+      database.collection<Category>("categories").countDocuments(filter),
+    ]);
 
     sendResponse(
       res,
       200,
       "Categories retrieved successfully",
-      categories,
+      {
+        categories,
+        pagination: buildPaginationMeta(total, page, limit),
+      },
     );
   } catch (error) {
     next(error);

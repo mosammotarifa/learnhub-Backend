@@ -1,7 +1,7 @@
 
 import type { RequestHandler } from "express";
-import { ObjectId } from "mongodb";
-import { getDatabase } from "../config/db.js";
+import { MongoServerError, ObjectId } from "mongodb";
+import { getDatabase, withTransaction } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { createCheckoutSchema, paymentQuerySchema } from "../validations/payment.validation.js";
 import { Course } from "../types/course.type.js";
@@ -9,6 +9,7 @@ import { Order } from "../types/order.type.js";
 import { Payment } from "../types/payment.type.js";
 import { stripe } from "../config/stripe.js";
 import { env } from "../config/env.js";
+import { buildPaginationMeta } from "../utils/pagination.js";
 
 
 
@@ -48,10 +49,71 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
     .findOne({
       studentId: req.user.id,
       courseId,
+      status: "active",
     });
 
   if (existingEnrollment) {
     throw new AppError("You are already enrolled in this course", 409);
+  }
+
+  // Supersede any stale pending checkout for the same student and course
+  const existingPendingPayment = await db()
+    .collection<Payment>("payments")
+    .findOne({
+      studentId: req.user.id,
+      courseId,
+      status: "pending",
+    });
+
+  if (existingPendingPayment) {
+    if (existingPendingPayment.stripeCheckoutSessionId) {
+      try {
+        const existingSession = await stripe.checkout.sessions.retrieve(
+          existingPendingPayment.stripeCheckoutSessionId,
+        );
+
+        if (existingSession.payment_status === "paid") {
+          throw new AppError(
+            "Payment for this course has already been completed and is awaiting confirmation",
+            409,
+          );
+        }
+
+        if (existingSession.status === "open") {
+          await stripe.checkout.sessions.expire(existingSession.id);
+        }
+      } catch (stripeError) {
+        if (stripeError instanceof AppError) {
+          throw stripeError;
+        }
+      }
+    }
+
+    const supersedeAt = new Date();
+    await withTransaction(async (session) => {
+      const txOpts = session ? { session } : {};
+      await db().collection<Payment>("payments").updateOne(
+        { _id: existingPendingPayment._id, status: "pending" },
+        {
+          $set: {
+            status: "failed",
+            failureReason: "Superseded by a new checkout session",
+            updatedAt: supersedeAt,
+          },
+        },
+        txOpts,
+      );
+      await db().collection<Order>("orders").updateOne(
+        { _id: existingPendingPayment.orderId, status: "pending" },
+        {
+          $set: {
+            status: "failed",
+            updatedAt: supersedeAt,
+          },
+        },
+        txOpts,
+      );
+    });
   }
 
   // Convert course price to smallest currency unit
@@ -94,8 +156,23 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
     updatedAt: now,
   };
 
-  await db().collection<Order>("orders").insertOne(order);
-  await db().collection<Payment>("payments").insertOne(payment);
+  try {
+    await withTransaction(async (session) => {
+      const txOpts = session ? { session } : {};
+      await db().collection<Order>("orders").insertOne(order, txOpts);
+      await db().collection<Payment>("payments").insertOne(payment, txOpts);
+    });
+  } catch (error) {
+    if (error instanceof MongoServerError && error.code === 11000) {
+      throw new AppError(
+        "A checkout session is already in progress for this course",
+        409,
+      );
+    }
+    throw error;
+  }
+
+  let createdSessionId: string | null = null;
 
   try {
     const checkoutSession = await stripe.checkout.sessions.create({
@@ -124,8 +201,14 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
       cancel_url: env.STRIPE_CANCEL_URL,
     });
 
+    createdSessionId = checkoutSession.id;
+
+    if (!checkoutSession.url) {
+      throw new AppError("Failed to generate Stripe checkout URL", 502);
+    }
+
     await db().collection<Payment>("payments").updateOne(
-      { _id: paymentId },
+      { _id: paymentId, status: "pending" },
       {
         $set: {
           stripeCheckoutSessionId: checkoutSession.id,
@@ -143,21 +226,31 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
       },
     });
   } catch (error) {
-    await db().collection<Order>("orders").updateOne(
-      { _id: orderId },
-      { $set: { status: "failed", updatedAt: new Date() } },
-    );
+    if (createdSessionId) {
+      await stripe.checkout.sessions.expire(createdSessionId).catch(() => {});
+    }
 
-    await db().collection<Payment>("payments").updateOne(
-      { _id: paymentId },
-      {
-        $set: {
-          status: "failed",
-          failureReason: "Stripe checkout session creation failed",
-          updatedAt: new Date(),
+    const failedAt = new Date();
+    await withTransaction(async (session) => {
+      const txOpts = session ? { session } : {};
+      await db().collection<Order>("orders").updateOne(
+        { _id: orderId, status: "pending" },
+        { $set: { status: "failed", updatedAt: failedAt } },
+        txOpts,
+      );
+
+      await db().collection<Payment>("payments").updateOne(
+        { _id: paymentId, status: "pending" },
+        {
+          $set: {
+            status: "failed",
+            failureReason: "Stripe checkout session creation failed",
+            updatedAt: failedAt,
+          },
         },
-      },
-    );
+        txOpts,
+      );
+    });
 
     throw error;
   }
@@ -167,7 +260,12 @@ export const getMyPayments: RequestHandler = async (req, res) => {
   const parsed = paymentQuerySchema.safeParse(req.query);
 
   if (!parsed.success) {
-    throw new AppError("Validation failed", 400);
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
   }
 
   const { page, limit, status } = parsed.data;
@@ -197,27 +295,47 @@ export const getMyPayments: RequestHandler = async (req, res) => {
     message: "Payment history retrieved successfully",
     data: {
       payments,
-      pagination: {
-        totalPayments,
-        currentPage: page,
-        totalPages: Math.ceil(totalPayments / limit),
-        limit,
-      },
+      pagination: buildPaginationMeta(totalPayments, page, limit),
     },
   });
 };
 
 // Admin: Get all payments
-export const getAllPayments: RequestHandler = async (_req, res) => {
-  const payments = await db()
-    .collection<Payment>("payments")
-    .find({})
-    .sort({ createdAt: -1 })
-    .toArray();
+export const getAllPayments: RequestHandler = async (req, res) => {
+  const parsed = paymentQuerySchema.safeParse(req.query);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
+  }
+
+  const { page, limit, status } = parsed.data;
+
+  const filter = status ? { status } : {};
+  const database = db();
+
+  const [payments, totalPayments] = await Promise.all([
+    database
+      .collection<Payment>("payments")
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .toArray(),
+
+    database.collection<Payment>("payments").countDocuments(filter),
+  ]);
 
   res.status(200).json({
     success: true,
     message: "All payments retrieved successfully",
-    data: payments,
+    data: {
+      payments,
+      pagination: buildPaginationMeta(totalPayments, page, limit),
+    },
   });
 };

@@ -6,13 +6,21 @@ import {
   reviewCourseSchema,
   updateCourseSchema,
 } from "../validations/course.validator.js";
-import { courseQuerySchema } from "../validations/course-query.validation.js";
+import {
+  adminCourseQuerySchema,
+  courseQuerySchema,
+  teacherCourseQuerySchema,
+} from "../validations/course-query.validation.js";
 import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { Course } from "../types/course.type.js";
 import { sendResponse } from "../utils/api-response.js";
 import { parseObjectId } from "../utils/object-id.js";
 import { escapeRegex } from "../utils/regex.js";
+import {
+  buildPaginationMeta,
+  paginationQuerySchema,
+} from "../utils/pagination.js";
 
 export const createCourseController = (): {
   createCourse: RequestHandler;
@@ -375,16 +383,39 @@ export const createCourseController = (): {
   const deleteCourse: RequestHandler = async (req, res, next) => {
     try {
       const courseId = parseObjectId(req.params.courseId, "course ID");
+      const database = getDatabase();
+      const courses = database.collection<Course>("courses");
 
-      const courses = getDatabase().collection<Course>("courses");
+      const course = await courses.findOne({
+        _id: courseId,
+        teacherId: req.user!.id,
+        status: { $in: ["draft", "rejected", "archived"] },
+        isDeleted: false,
+      });
 
-      const result = await courses.updateOne(
-        {
-          _id: courseId,
-          teacherId: req.user!.id,
-          status: { $in: ["draft", "rejected", "archived"] },
-          isDeleted: false,
-        },
+      if (!course) {
+        throw new AppError(
+          "Course not found or cannot be deleted in its current status",
+          404,
+        );
+      }
+
+      const activeEnrollment = await database
+        .collection("enrollments")
+        .findOne({
+          courseId,
+          status: "active",
+        });
+
+      if (activeEnrollment) {
+        throw new AppError(
+          "Cannot delete a course that has active enrollments",
+          409,
+        );
+      }
+
+      await courses.updateOne(
+        { _id: courseId, isDeleted: false },
         {
           $set: {
             isDeleted: true,
@@ -392,13 +423,6 @@ export const createCourseController = (): {
           },
         },
       );
-
-      if (result.matchedCount === 0) {
-        throw new AppError(
-          "Course not found or cannot be deleted in its current status",
-          404,
-        );
-      }
 
       sendResponse(res, 200, "Course deleted successfully", {
         courseId: courseId.toHexString(),
@@ -411,15 +435,34 @@ export const createCourseController = (): {
   const restoreCourse: RequestHandler = async (req, res, next) => {
     try {
       const courseId = parseObjectId(req.params.courseId, "course ID");
+      const database = getDatabase();
+      const courses = database.collection<Course>("courses");
 
-      const courses = getDatabase().collection<Course>("courses");
+      const deletedCourse = await courses.findOne({
+        _id: courseId,
+        teacherId: req.user!.id,
+        isDeleted: true,
+      });
 
-      const result = await courses.updateOne(
-        {
-          _id: courseId,
-          teacherId: req.user!.id,
-          isDeleted: true,
-        },
+      if (!deletedCourse) {
+        throw new AppError("Deleted course not found", 404);
+      }
+
+      const category = await database.collection("categories").findOne({
+        _id: deletedCourse.categoryId,
+        status: "active",
+        isDeleted: false,
+      });
+
+      if (!category) {
+        throw new AppError(
+          "Cannot restore course because its category is inactive or deleted",
+          400,
+        );
+      }
+
+      await courses.updateOne(
+        { _id: courseId, teacherId: req.user!.id, isDeleted: true },
         {
           $set: {
             isDeleted: false,
@@ -427,10 +470,6 @@ export const createCourseController = (): {
           },
         },
       );
-
-      if (result.matchedCount === 0) {
-        throw new AppError("Deleted course not found", 404);
-      }
 
       sendResponse(res, 200, "Course restored successfully", {
         courseId: courseId.toHexString(),
@@ -442,17 +481,47 @@ export const createCourseController = (): {
 
   const getMyCourses: RequestHandler = async (req, res, next) => {
     try {
+      const validation = teacherCourseQuerySchema.safeParse(req.query);
+
+      if (!validation.success) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid query parameters",
+          errors: validation.error.issues,
+        });
+        return;
+      }
+
+      const { page, limit, status, search } = validation.data;
       const courses = getDatabase().collection<Course>("courses");
+      const filter: Filter<Course> = {
+        teacherId: req.user!.id,
+        isDeleted: false,
+        ...(status ? { status } : {}),
+      };
 
-      const myCourses = await courses
-        .find({
-          teacherId: req.user!.id,
-          isDeleted: false,
-        })
-        .sort({ createdAt: -1 })
-        .toArray();
+      if (search) {
+        const safeSearch = escapeRegex(search);
+        filter.$or = [
+          { title: { $regex: safeSearch, $options: "i" } },
+          { subtitle: { $regex: safeSearch, $options: "i" } },
+        ];
+      }
 
-      sendResponse(res, 200, "Your courses retrieved successfully", myCourses);
+      const [myCourses, total] = await Promise.all([
+        courses
+          .find(filter)
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray(),
+        courses.countDocuments(filter),
+      ]);
+
+      sendResponse(res, 200, "Your courses retrieved successfully", {
+        courses: myCourses,
+        pagination: buildPaginationMeta(total, page, limit),
+      });
     } catch (error) {
       next(error);
     }
@@ -532,14 +601,7 @@ const getPublishedCourses: RequestHandler = async (req, res, next) => {
 
     sendResponse(res, 200, "Published courses retrieved successfully", {
       courses: data,
-      pagination: {
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-        hasNextPage: page * limit < total,
-        hasPreviousPage: page > 1,
-      },
+      pagination: buildPaginationMeta(total, page, limit),
     });
   } catch (error) {
     next(error);
@@ -570,39 +632,93 @@ const getPublishedCourses: RequestHandler = async (req, res, next) => {
     }
   };
 
-  const getPendingCourses: RequestHandler = async (_req, res, next) => {
+  const getPendingCourses: RequestHandler = async (req, res, next) => {
     try {
-      const courses = getDatabase().collection<Course>("courses");
+      const validation = paginationQuerySchema.safeParse(req.query);
 
-      const pendingCourses = await courses
-        .find({
-          status: "pending",
-          isDeleted: false,
-        })
-        .sort({ createdAt: -1 })
-        .toArray();
+      if (!validation.success) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid query parameters",
+          errors: validation.error.issues,
+        });
+        return;
+      }
+
+      const { page, limit } = validation.data;
+      const courses = getDatabase().collection<Course>("courses");
+      const filter: Filter<Course> = {
+        status: "pending",
+        isDeleted: false,
+      };
+
+      const [pendingCourses, total] = await Promise.all([
+        courses
+          .find(filter)
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray(),
+        courses.countDocuments(filter),
+      ]);
 
       sendResponse(
         res,
         200,
         "Pending courses retrieved successfully",
-        pendingCourses,
+        {
+          courses: pendingCourses,
+          pagination: buildPaginationMeta(total, page, limit),
+        },
       );
     } catch (error) {
       next(error);
     }
   };
 
-  const getAllCourses: RequestHandler = async (_req, res, next) => {
+  const getAllCourses: RequestHandler = async (req, res, next) => {
     try {
+      const validation = adminCourseQuerySchema.safeParse(req.query);
+
+      if (!validation.success) {
+        res.status(400).json({
+          success: false,
+          message: "Invalid query parameters",
+          errors: validation.error.issues,
+        });
+        return;
+      }
+
+      const { page, limit, status, categoryId, search } = validation.data;
       const courses = getDatabase().collection<Course>("courses");
+      const filter: Filter<Course> = {
+        isDeleted: false,
+        ...(status ? { status } : {}),
+        ...(categoryId ? { categoryId: new ObjectId(categoryId) } : {}),
+      };
 
-      const allCourses = await courses
-        .find({ isDeleted: false })
-        .sort({ createdAt: -1 })
-        .toArray();
+      if (search) {
+        const safeSearch = escapeRegex(search);
+        filter.$or = [
+          { title: { $regex: safeSearch, $options: "i" } },
+          { subtitle: { $regex: safeSearch, $options: "i" } },
+        ];
+      }
 
-      sendResponse(res, 200, "All courses retrieved successfully", allCourses);
+      const [allCourses, total] = await Promise.all([
+        courses
+          .find(filter)
+          .sort({ createdAt: -1 })
+          .skip((page - 1) * limit)
+          .limit(limit)
+          .toArray(),
+        courses.countDocuments(filter),
+      ]);
+
+      sendResponse(res, 200, "All courses retrieved successfully", {
+        courses: allCourses,
+        pagination: buildPaginationMeta(total, page, limit),
+      });
     } catch (error) {
       next(error);
     }

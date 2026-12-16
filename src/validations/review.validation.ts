@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQueryFields } from "../utils/pagination.js";
 
 export const createReviewSchema = z
   .object({
@@ -18,8 +19,7 @@ export const updateReviewSchema = z
   });
   export const reviewQuerySchema = z
   .object({
-    page: z.coerce.number().int().min(1).default(1),
-    limit: z.coerce.number().int().min(1).max(50).default(10),
+    ...paginationQueryFields,
     sort: z.enum(["newest", "oldest", "highest-rating", "lowest-rating"])
       .default("newest"),
   })

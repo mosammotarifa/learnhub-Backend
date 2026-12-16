@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQueryFields } from "../utils/pagination.js";
 
 export const courseQuerySchema = z
   .object({
@@ -19,9 +20,7 @@ export const courseQuerySchema = z
       .enum(["newest", "oldest", "price-low", "price-high"])
       .default("newest"),
 
-    page: z.coerce.number().int().min(1).default(1),
-
-    limit: z.coerce.number().int().min(1).max(50).default(10),
+    ...paginationQueryFields,
   })
   .strict()
   .refine(
@@ -36,3 +35,44 @@ export const courseQuerySchema = z
   );
 
 export type CourseQueryInput = z.infer<typeof courseQuerySchema>;
+
+export const teacherCourseQuerySchema = z
+  .object({
+    ...paginationQueryFields,
+    status: z
+      .enum([
+        "draft",
+        "pending",
+        "approved",
+        "rejected",
+        "published",
+        "archived",
+      ])
+      .optional(),
+    search: z.string().trim().max(100).optional(),
+  })
+  .strict();
+
+export const adminCourseQuerySchema = z
+  .object({
+    ...paginationQueryFields,
+    status: z
+      .enum([
+        "draft",
+        "pending",
+        "approved",
+        "rejected",
+        "published",
+        "archived",
+      ])
+      .optional(),
+    categoryId: z
+      .string()
+      .regex(/^[0-9a-fA-F]{24}$/, "Invalid category ID")
+      .optional(),
+    search: z.string().trim().max(100).optional(),
+  })
+  .strict();
+
+export type TeacherCourseQueryInput = z.infer<typeof teacherCourseQuerySchema>;
+export type AdminCourseQueryInput = z.infer<typeof adminCourseQuerySchema>;

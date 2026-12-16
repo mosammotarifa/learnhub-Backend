@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQueryFields } from "../utils/pagination.js";
 
 export const createCategorySchema = z
   .object({
@@ -56,3 +57,12 @@ export const updateCategoryStatusSchema = z
 export type UpdateCategoryStatusInput = z.infer<
   typeof updateCategoryStatusSchema
 >;
+
+export const categoryQuerySchema = z
+  .object({
+    ...paginationQueryFields,
+    status: z.enum(["active", "inactive", "all"]).default("active"),
+  })
+  .strict();
+
+export type CategoryQueryInput = z.infer<typeof categoryQuerySchema>;

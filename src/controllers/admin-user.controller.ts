@@ -3,10 +3,11 @@ import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { parseObjectId } from "../utils/object-id.js";
 import { escapeRegex } from "../utils/regex.js";
+import { buildPaginationMeta } from "../utils/pagination.js";
 import {
   adminUserQuerySchema,
   updateUserStatusSchema,
-  updateUserRoleSchema,
+
 } from "../validations/admin-user.validation.js";
 
 // Get all users with search and filters
@@ -56,12 +57,7 @@ export const getAllUsers: RequestHandler = async (req, res) => {
     message: "Users retrieved successfully",
     data: {
       users,
-      pagination: {
-        totalUsers,
-        currentPage: page,
-        totalPages: Math.ceil(totalUsers / limit),
-        limit,
-      },
+      pagination: buildPaginationMeta(totalUsers, page, limit),
     },
   });
 };
@@ -107,13 +103,27 @@ export const updateUserStatus: RequestHandler = async (req, res) => {
 
   const database = getDatabase();
 
-  const result = await database.collection("user").updateOne(
+  const targetUser = await database
+    .collection("user")
+    .findOne({ _id: userId }, { projection: { role: 1 } });
+
+  if (!targetUser) {
+    throw new AppError("User not found", 404);
+  }
+
+  if (targetUser.role === "admin" && parsed.data.status === "suspended") {
+    throw new AppError("Admin accounts cannot be suspended", 403);
+  }
+
+  await database.collection("user").updateOne(
     { _id: userId },
     { $set: { status: parsed.data.status, updatedAt: new Date() } },
   );
 
-  if (result.matchedCount === 0) {
-    throw new AppError("User not found", 404);
+  if (parsed.data.status === "suspended") {
+    await database.collection("session").deleteMany({
+      userId: { $in: [userId, userId.toHexString()] },
+    });
   }
 
   res.status(200).json({

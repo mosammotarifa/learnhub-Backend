@@ -2,8 +2,12 @@ import type { RequestHandler } from "express";
 import { ObjectId } from "mongodb";
 import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
-import { addToWishlistSchema } from "../validations/wishlist.validation.js";
+import {
+  addToWishlistSchema,
+  wishlistQuerySchema,
+} from "../validations/wishlist.validation.js";
 import { parseObjectId } from "../utils/object-id.js";
+import { buildPaginationMeta } from "../utils/pagination.js";
 import type { Course } from "../types/course.type.js";
 import type { Wishlist } from "../types/wishlist.type.js";
 
@@ -68,6 +72,18 @@ export const getMyWishlist: RequestHandler = async (req, res) => {
     throw new AppError("Authentication required", 401);
   }
 
+  const parsed = wishlistQuerySchema.safeParse(req.query);
+
+  if (!parsed.success) {
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
+  }
+
+  const { page, limit } = parsed.data;
   const database = getDatabase();
 
   const wishlist = await database
@@ -76,10 +92,42 @@ export const getMyWishlist: RequestHandler = async (req, res) => {
     .sort({ createdAt: -1 })
     .toArray();
 
+  const courseIds = wishlist.map((item) => item.courseId);
+
+  const publishedCourses =
+    courseIds.length === 0
+      ? []
+      : await database
+          .collection<Course>("courses")
+          .find({
+            _id: { $in: courseIds },
+            status: "published",
+            isDeleted: false,
+          })
+          .project<{ _id: ObjectId }>({ _id: 1 })
+          .toArray();
+
+  const publishedIds = new Set(
+    publishedCourses.map((course) => course._id.toHexString()),
+  );
+
+  const activeWishlist = wishlist.filter((item) =>
+    publishedIds.has(item.courseId.toHexString()),
+  );
+
+  const total = activeWishlist.length;
+  const paginatedWishlist = activeWishlist.slice(
+    (page - 1) * limit,
+    page * limit,
+  );
+
   res.status(200).json({
     success: true,
     message: "Wishlist retrieved successfully",
-    data: wishlist,
+    data: {
+      wishlist: paginatedWishlist,
+      pagination: buildPaginationMeta(total, page, limit),
+    },
   });
 };
 

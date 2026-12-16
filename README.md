@@ -125,6 +125,7 @@ learnhub-backend/
     │   ├── payment.type.ts
     │   ├── review.type.ts
     │   ├── section.type.ts
+    │   ├── stripe-event.type.ts
     │   ├── teacher.application.type.ts
     │   ├── user.type.ts
     │   └── wishlist.type.ts
@@ -133,12 +134,14 @@ learnhub-backend/
     │   ├── app-error.ts
     │   ├── course-lessons.ts
     │   ├── object-id.ts
+    │   ├── pagination.ts
     │   └── regex.ts
     └── validations/
         ├── admin-user.validation.ts
         ├── category.validation.ts
         ├── course-query.validation.ts
         ├── course.validator.ts
+        ├── enrollment.validation.ts
         ├── lesson-progress.validation.ts
         ├── lesson.validation.ts
         ├── order.validation.ts
@@ -165,10 +168,10 @@ learnhub-backend/
 | Access enrolled lessons, progress, reviews & wishlist | Yes | — | — |
 | View role dashboard | Student | Approved Teacher | Admin |
 
-- **Account Status Enforcement:** `authenticate` rejects suspended accounts (`status === "suspended"`) with HTTP `403`.
-- **Teacher Approval:** A user must have `role: "teacher"` and `teacherApprovalStatus: "approved"` (enforced by `requireApprovedTeacher`) to create/manage courses, sections, and lessons or access the teacher dashboard.
+- **Account Status Enforcement:** `authenticate` rejects non-active accounts (`status !== "active"`) with HTTP `403`, Better Auth `databaseHooks` block session creation for suspended/inactive users at sign-in, and suspending a user immediately revokes their active sessions. Admin accounts cannot be suspended.
+- **Teacher Approval:** A user must have `status: "active"`, `role: "teacher"`, and `teacherApprovalStatus: "approved"` (enforced by `requireApprovedTeacher`) to create/manage courses, sections, and lessons or access the teacher dashboard. Teacher promotion happens only through admin review of a pending teacher application.
 - **Course Ownership:** Teachers can only modify courses, sections, and lessons they own (`teacherId === req.user.id`), and sections/lessons can only be modified while the course status is `draft` or `rejected`.
-- **Server-Side Pricing & Payment Verification:** Checkout amounts (`Math.round(course.price * 100)`, stored in the smallest currency unit) are computed server-side from `course.price`, never from the client. Enrollments are created only after Stripe webhook signature verification (`stripe-signature`).
+- **Server-Side Pricing & Payment Verification:** Checkout amounts (`Math.round(course.price * 100)`, stored in the smallest currency unit) are computed server-side from `course.price`, never from the client. Orders, payments, and enrollments are updated atomically via MongoDB transactions (`withTransaction` in [src/config/db.ts](src/config/db.ts)), stale pending checkouts are safely superseded, and Stripe webhook events are deduplicated via `stripeEvents(eventId)` after signature verification (`stripe-signature`).
 
 ## 6. MongoDB Collections & Indexes
 
@@ -187,6 +190,7 @@ learnhub-backend/
 | `lessons` | `courseId`, `sectionId`, `teacherId`, `title`, `type` (`lesson` \| `lecture`), `description`, `content`, `duration`, `order`, `isDeleted`, timestamps |
 | `orders` | `studentId`, `courseId`, `amount`, `currency`, `status` (`pending` \| `completed` \| `failed` \| `refunded`), timestamps |
 | `payments` | `orderId`, `studentId`, `courseId`, `amount`, `currency`, `provider` (`stripe`), `status` (`pending` \| `succeeded` \| `failed` \| `refunded`), `stripeCheckoutSessionId`, `stripePaymentIntentId`, `failureReason`, `refundedAt`, timestamps |
+| `stripeEvents` | `eventId`, `type`, `status` (`processing` \| `processed` \| `failed` \| `ignored`), `failureReason`, `processedAt`, timestamps |
 | `enrollments` | `studentId`, `courseId`, `orderId`, `paymentId`, `status` (`active` \| `refunded`), `enrolledAt`, timestamps |
 | `lessonProgress` | `studentId`, `courseId`, `sectionId`, `lessonId`, `isCompleted`, `completedAt`, timestamps |
 | `reviews` | `studentId`, `courseId`, `rating`, `comment`, `isDeleted`, timestamps |
@@ -194,9 +198,9 @@ learnhub-backend/
 
 ### Startup Indexes ([src/config/db.ts](src/config/db.ts))
 
-- Unique indexes: `courses(slug)`, `categories(slug)`, `enrollments(studentId, courseId)`, `reviews(studentId, courseId)`, `wishlists(studentId, courseId)`, `lessonProgress(studentId, lessonId)`
-- Partial unique indexes: `teacherApplications(userId)` where `status: "pending"`, and `payments(stripeCheckoutSessionId)` where `stripeCheckoutSessionId` is a string
-- Query indexes: `courses(status, categoryId, isDeleted)`, `courses(teacherId, isDeleted)`, `sections(courseId, isDeleted, order)`, `lessons(courseId, sectionId, isDeleted, order)`, `orders(studentId, createdAt)`, `enrollments(studentId, status)`
+- Unique indexes: `courses(slug)`, `categories(slug)`, `enrollments(studentId, courseId)`, `reviews(studentId, courseId)`, `wishlists(studentId, courseId)`, `lessonProgress(studentId, lessonId)`, `stripeEvents(eventId)`
+- Partial unique indexes: `teacherApplications(userId)` where `status: "pending"`, `orders(studentId, courseId)` where `status: "pending"`, `payments(studentId, courseId)` where `status: "pending"`, and `payments(stripeCheckoutSessionId)` where `stripeCheckoutSessionId` is a string
+- Query indexes: `user(role, status, createdAt)`, `user(status, createdAt)`, `teacherApplications(status, createdAt)`, `categories(isDeleted, status, createdAt)`, `courses(status, isDeleted, createdAt)`, `courses(status, isDeleted, categoryId, createdAt)`, `courses(status, isDeleted, price)`, `courses(teacherId, isDeleted, status, createdAt)`, `courses(isDeleted, createdAt)`, `sections(courseId, isDeleted, order)`, `lessons(courseId, sectionId, isDeleted, order)`, `orders(studentId, status, createdAt)`, `orders(status, createdAt)`, `payments(studentId, status, createdAt)`, `payments(status, createdAt)`, `enrollments(studentId, status, enrolledAt)`, `enrollments(courseId, status)`, `reviews(courseId, isDeleted, createdAt)`, `reviews(courseId, isDeleted, rating, createdAt)`, `wishlists(studentId, createdAt)`, `lessonProgress(studentId, courseId, isCompleted)`
 
 ## 7. Implemented API Endpoints
 
@@ -219,21 +223,20 @@ Base API prefix: `/api/v1` (Better Auth runs under `/api/auth`).
 | `GET` | `/admin/users` | Admin | Search, filter (`role`, `status`), and paginate users |
 | `GET` | `/admin/users/:userId` | Admin | Get user details |
 | `PATCH` | `/admin/users/:userId/status` | Admin | Suspend or reactivate user |
-| `PATCH` | `/admin/users/:userId/role` | Admin | Update user role (`student` \| `teacher`) |
 
 ### Teacher Applications (`/api/v1/teacher-applications`)
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/teacher-applications` | Authenticated student | Submit teacher application |
-| `GET` | `/teacher-applications` | Admin | List all teacher applications |
+| `GET` | `/teacher-applications` | Admin | Filter (`status`) and paginate teacher applications |
 | `PATCH` | `/teacher-applications/:applicationId/review` | Admin | Approve or reject application |
 
 ### Categories (`/api/v1/categories`)
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/categories` | Public | List non-deleted categories |
+| `GET` | `/categories` | Public | Filter (`status`: `active` \| `inactive` \| `all`) and paginate categories |
 | `POST` | `/categories` | Admin | Create category |
 | `PATCH` | `/categories/:categoryId` | Admin | Update category |
 | `PATCH` | `/categories/:categoryId/status` | Admin | Activate/deactivate category |
@@ -245,9 +248,9 @@ Base API prefix: `/api/v1` (Better Auth runs under `/api/auth`).
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/courses` | Public | Search, filter (`categoryId`, `level`, `minPrice`, `maxPrice`), sort, and paginate published courses |
-| `GET` | `/courses/my` | Approved teacher | List own courses |
-| `GET` | `/courses/admin/pending` | Admin | List pending courses for review |
-| `GET` | `/courses/admin/all` | Admin | List all non-deleted courses |
+| `GET` | `/courses/my` | Approved teacher | Search, filter (`status`), and paginate own courses |
+| `GET` | `/courses/admin/pending` | Admin | Paginate pending courses for review |
+| `GET` | `/courses/admin/all` | Admin | Search, filter (`status`, `categoryId`), and paginate all courses |
 | `GET` | `/courses/:slug` | Public | Get published course by slug |
 | `POST` | `/courses` | Approved teacher | Create draft course |
 | `PATCH` | `/courses/:courseId` | Approved owner | Update draft/rejected course |
@@ -285,22 +288,24 @@ Base API prefix: `/api/v1` (Better Auth runs under `/api/auth`).
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/orders/my` | Student | List own orders |
-| `GET` | `/orders/admin/all` | Admin | List all orders |
+| `GET` | `/orders/my` | Student | Filter (`status`) and paginate own orders |
+| `GET` | `/orders/admin/all` | Admin | Filter (`status`) and paginate all orders |
 
 ### Payments & Stripe Webhook (`/api/v1/payments`)
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/payments/checkout` | Student | Create Stripe Checkout session for a published course |
+| `GET` | `/payments/my` | Student | Filter (`status`) and paginate own payment history |
+| `GET` | `/payments/admin/all` | Admin | Filter (`status`) and paginate all payments |
 | `POST` | `/payments/stripe/webhook` | Stripe Webhook | Verify signature, update payment/order, and enroll student |
 
 ### Enrollments (`/api/v1/enrollments`)
 
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/enrollments/my` | Student | List own active enrollments |
-| `GET` | `/enrollments/admin/all` | Admin | List all enrollments |
+| `GET` | `/enrollments/my` | Student | Filter (`status`) and paginate own enrollments |
+| `GET` | `/enrollments/admin/all` | Admin | Filter (`status`) and paginate all enrollments |
 
 ### Lesson Progress (`/api/v1/lesson-progress`)
 
@@ -323,7 +328,7 @@ Base API prefix: `/api/v1` (Better Auth runs under `/api/auth`).
 | Method | Endpoint | Access | Purpose |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/wishlists` | Student | Add published course to wishlist |
-| `GET` | `/wishlists/my` | Student | List own wishlist items |
+| `GET` | `/wishlists/my` | Student | Paginate own active wishlist items |
 | `DELETE` | `/wishlists/:courseId` | Student | Remove course from wishlist |
 
 ### Dashboards (`/api/v1/dashboard`)

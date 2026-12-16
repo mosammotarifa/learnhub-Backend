@@ -4,10 +4,11 @@ import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { parseObjectId } from "../utils/object-id.js";
 import { Lesson } from "../types/lesson.type.js";
+import type { Section } from "../types/section.type.js";
 import { Enrollment } from "../types/enrollment.type.js";
 import { LessonProgress } from "../types/lesson-progress.type.js";
 import { updateLessonProgressSchema } from "../validations/lesson-progress.validation.js";
-import { countActiveCourseLessons } from "../utils/course-lessons.js";
+import { getActiveCourseLessonIds } from "../utils/course-lessons.js";
 
 // Mark lesson as completed or incomplete
 export const updateLessonProgress: RequestHandler = async (req, res) => {
@@ -39,6 +40,15 @@ export const updateLessonProgress: RequestHandler = async (req, res) => {
 
   if (!lesson) {
     throw new AppError("Lesson not found", 404);
+  }
+
+  const section = await database.collection<Section>("sections").findOne({
+    _id: lesson.sectionId,
+    isDeleted: false,
+  });
+
+  if (!section) {
+    throw new AppError("Lesson section not found", 404);
   }
 
   // Check published course
@@ -129,29 +139,22 @@ export const getCourseProgress: RequestHandler = async (req, res) => {
     throw new AppError("You are not enrolled in this course", 403);
   }
 
-  const totalLessons = await countActiveCourseLessons(database, courseId);
+  const activeLessonIds = await getActiveCourseLessonIds(database, courseId);
+  const totalLessons = activeLessonIds.length;
 
-  const activeLessons = await database
-    .collection<Lesson>("lessons")
-    .find({
-      courseId,
-      isDeleted: false,
-    })
-    .project<{ _id: ObjectId }>({ _id: 1 })
-    .toArray();
-
-  const activeLessonIds = activeLessons.map((lesson) => lesson._id);
-
-  const completedProgress = await database
-    .collection<LessonProgress>("lessonProgress")
-    .find({
-      studentId,
-      courseId,
-      isCompleted: true,
-      lessonId: { $in: activeLessonIds },
-    })
-    .project<{ lessonId: ObjectId }>({ lessonId: 1, _id: 0 })
-    .toArray();
+  const completedProgress =
+    totalLessons === 0
+      ? []
+      : await database
+          .collection<LessonProgress>("lessonProgress")
+          .find({
+            studentId,
+            courseId,
+            isCompleted: true,
+            lessonId: { $in: activeLessonIds },
+          })
+          .project<{ lessonId: ObjectId }>({ lessonId: 1, _id: 0 })
+          .toArray();
 
   const completedLessons = completedProgress.length;
 

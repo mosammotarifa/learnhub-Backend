@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQueryFields } from "../utils/pagination.js";
 
 export const addToWishlistSchema = z
   .object({
@@ -8,4 +9,7 @@ export const addToWishlistSchema = z
   })
   .strict();
 
+export const wishlistQuerySchema = z.object(paginationQueryFields).strict();
+
 export type AddToWishlistInput = z.infer<typeof addToWishlistSchema>;
+export type WishlistQueryInput = z.infer<typeof wishlistQuerySchema>;

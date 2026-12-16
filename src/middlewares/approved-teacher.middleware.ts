@@ -12,6 +12,11 @@ export const requireApprovedTeacher: RequestHandler = (
     return;
   }
 
+  if (req.user.status !== "active") {
+    next(new AppError("Your account is suspended or inactive", 403));
+    return;
+  }
+
   if (
     req.user.role !== "teacher" ||
     req.user.teacherApprovalStatus !== "approved"

@@ -6,6 +6,7 @@ import { AppError } from "../utils/app-error.js";
 import { Course } from "../types/course.type.js";
 import { createSectionSchema, updateSectionSchema } from "../validations/section.validation.js";
 import { Section } from "../types/section.type.js";
+import type { Lesson } from "../types/lesson.type.js";
 import { parseObjectId } from "../utils/object-id.js";
 
 const db = () => getDatabase();
@@ -185,10 +186,19 @@ export const deleteSection: RequestHandler = async (req, res) => {
 
   await getOwnedEditableCourse(section.courseId, teacherId);
 
+  const now = new Date();
+
   await sections.updateOne(
     { _id: sectionId, teacherId, isDeleted: false },
-    { $set: { isDeleted: true, updatedAt: new Date() } },
+    { $set: { isDeleted: true, updatedAt: now } },
   );
+
+  await db()
+    .collection<Lesson>("lessons")
+    .updateMany(
+      { sectionId, teacherId, isDeleted: false },
+      { $set: { isDeleted: true, deletedWithSection: true, updatedAt: now } },
+    );
 
   res.status(200).json({
     success: true,
@@ -224,10 +234,22 @@ export const restoreSection: RequestHandler = async (req, res) => {
     throw new AppError("Cannot restore: this section order is already in use", 409);
   }
 
+  const now = new Date();
+
   await sections.updateOne(
     { _id: sectionId, teacherId, isDeleted: true },
-    { $set: { isDeleted: false, updatedAt: new Date() } },
+    { $set: { isDeleted: false, updatedAt: now } },
   );
+
+  await db()
+    .collection<Lesson>("lessons")
+    .updateMany(
+      { sectionId, teacherId, isDeleted: true, deletedWithSection: true },
+      {
+        $set: { isDeleted: false, updatedAt: now },
+        $unset: { deletedWithSection: "" },
+      },
+    );
 
   const restoredSection = await sections.findOne({ _id: sectionId });
 

@@ -1,5 +1,6 @@
 
 import { z } from "zod";
+import { paginationQueryFields } from "../utils/pagination.js";
 
 export const createCheckoutSchema = z
   .object({
@@ -9,8 +10,7 @@ export const createCheckoutSchema = z
   })
   .strict();
 export const paymentQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(50).default(10),
+  ...paginationQueryFields,
   status: z
     .enum(["pending", "succeeded", "failed", "refunded"])
     .optional(),

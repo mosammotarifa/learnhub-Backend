@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { paginationQueryFields } from "../utils/pagination.js";
 
 export const createTeacherApplicationSchema = z
   .object({
@@ -50,4 +51,15 @@ export const reviewTeacherApplicationSchema = z.discriminatedUnion(
 
 export type ReviewTeacherApplicationInput = z.infer<
   typeof reviewTeacherApplicationSchema
+>;
+
+export const teacherApplicationQuerySchema = z
+  .object({
+    ...paginationQueryFields,
+    status: z.enum(["pending", "approved", "rejected"]).optional(),
+  })
+  .strict();
+
+export type TeacherApplicationQueryInput = z.infer<
+  typeof teacherApplicationQuerySchema
 >;

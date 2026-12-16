@@ -9,7 +9,7 @@ import { Course } from "../types/course.type.js";
 import { TeacherApplication } from "../types/teacher.application.type.js";
 import { Order } from "../types/order.type.js";
 import { AdminDashboard, TeacherDashboard } from "../types/dashboard.type.js";
-import { countActiveCourseLessons } from "../utils/course-lessons.js";
+import { getActiveCourseLessonIds } from "../utils/course-lessons.js";
 
 // Student dashboard
 export const getStudentDashboard: RequestHandler = async (req, res) => {
@@ -22,7 +22,7 @@ export const getStudentDashboard: RequestHandler = async (req, res) => {
 
   const [
     totalEnrollments,
-    totalWishlistItems,
+    wishlistItems,
     totalReviews,
     enrollments,
   ] = await Promise.all([
@@ -30,9 +30,11 @@ export const getStudentDashboard: RequestHandler = async (req, res) => {
       studentId,
       status: "active",
     }),
-    database.collection<Wishlist>("wishlists").countDocuments({
-      studentId,
-    }),
+    database
+      .collection<Wishlist>("wishlists")
+      .find({ studentId })
+      .project<{ courseId: Wishlist["courseId"] }>({ courseId: 1, _id: 0 })
+      .toArray(),
     database.collection<Review>("reviews").countDocuments({
       studentId,
       isDeleted: false,
@@ -43,13 +45,24 @@ export const getStudentDashboard: RequestHandler = async (req, res) => {
     }).toArray(),
   ]);
 
+  const wishlistCourseIds = wishlistItems.map((item) => item.courseId);
+  const totalWishlistItems =
+    wishlistCourseIds.length === 0
+      ? 0
+      : await database.collection<Course>("courses").countDocuments({
+          _id: { $in: wishlistCourseIds },
+          status: "published",
+          isDeleted: false,
+        });
+
   let totalCompletedCourses = 0;
 
   for (const enrollment of enrollments) {
-    const totalLessons = await countActiveCourseLessons(
+    const activeLessonIds = await getActiveCourseLessonIds(
       database,
       enrollment.courseId,
     );
+    const totalLessons = activeLessonIds.length;
 
     if (totalLessons === 0) continue;
 
@@ -59,6 +72,7 @@ export const getStudentDashboard: RequestHandler = async (req, res) => {
         studentId,
         courseId: enrollment.courseId,
         isCompleted: true,
+        lessonId: { $in: activeLessonIds },
       });
 
     if (completedLessons >= totalLessons) {

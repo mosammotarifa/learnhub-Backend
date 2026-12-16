@@ -3,6 +3,7 @@ import { ObjectId } from "mongodb";
 import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { parseObjectId } from "../utils/object-id.js";
+import { buildPaginationMeta } from "../utils/pagination.js";
 import type { Course } from "../types/course.type.js";
 import type { Enrollment } from "../types/enrollment.type.js";
 import type { Review } from "../types/review.type.js";
@@ -59,11 +60,35 @@ export const createReview: RequestHandler = async (req, res) => {
     .collection<Review>("reviews")
     .findOne({ studentId, courseId });
 
-  if (existingReview) {
+  if (existingReview && !existingReview.isDeleted) {
     throw new AppError("You have already reviewed this course", 409);
   }
 
   const now = new Date();
+
+  if (existingReview && existingReview.isDeleted) {
+    const reactivatedReview = await database
+      .collection<Review>("reviews")
+      .findOneAndUpdate(
+        { _id: existingReview._id, isDeleted: true },
+        {
+          $set: {
+            rating: parsed.data.rating,
+            comment: parsed.data.comment,
+            isDeleted: false,
+            updatedAt: now,
+          },
+        },
+        { returnDocument: "after" },
+      );
+
+    res.status(201).json({
+      success: true,
+      message: "Review created successfully",
+      data: reactivatedReview,
+    });
+    return;
+  }
 
   const review: Review = {
     _id: new ObjectId(),
@@ -92,7 +117,12 @@ export const getCourseReviews: RequestHandler = async (req, res) => {
   const parsed = reviewQuerySchema.safeParse(req.query);
 
   if (!parsed.success) {
-    throw new AppError("Validation failed", 400);
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
   }
 
   const { page, limit, sort } = parsed.data;
@@ -133,12 +163,7 @@ export const getCourseReviews: RequestHandler = async (req, res) => {
     message: "Course reviews retrieved successfully",
     data: {
       reviews,
-      pagination: {
-        totalReviews,
-        currentPage: page,
-        totalPages: Math.ceil(totalReviews / limit),
-        limit,
-      },
+      pagination: buildPaginationMeta(totalReviews, page, limit),
     },
   });
 };

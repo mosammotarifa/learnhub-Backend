@@ -14,6 +14,7 @@ export interface Lesson {
   duration: number;
   order: number;
   isDeleted: boolean;
+  deletedWithSection?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

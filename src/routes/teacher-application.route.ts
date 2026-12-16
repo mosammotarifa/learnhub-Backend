@@ -13,7 +13,12 @@ export const createTeacherApplicationRoutes = (
   const router = Router();
   const controller = createTeacherApplicationController();
 
-  router.post("/", authenticate(auth), controller.submitApplication);
+  router.post(
+    "/",
+    authenticate(auth),
+    authorize("student"),
+    controller.submitApplication,
+  );
 router.get(
   "/",
   authenticate(auth),

@@ -1,4 +1,9 @@
-import { MongoClient, type Db } from "mongodb";
+import {
+  type ClientSession,
+  MongoClient,
+  MongoServerError,
+  type Db,
+} from "mongodb";
 import { env } from "./env.js";
 import process from "node:process";
 
@@ -48,43 +53,91 @@ const createDatabaseIndexes = async (): Promise<void> => {
       },
     ),
 
-    // Query indexes for courses, sections, lessons, orders, and enrollments
+    // Admin user filtering and counts
     database
-      .collection("courses")
-      .createIndex({ status: 1, categoryId: 1, isDeleted: 1 }),
-    database.collection("courses").createIndex({ teacherId: 1, isDeleted: 1 }),
+      .collection("user")
+      .createIndex({ role: 1, status: 1, createdAt: -1 }),
+    database.collection("user").createIndex({ status: 1, createdAt: -1 }),
+
+    // Teacher application listings and pending counts
+    database
+      .collection("teacherApplications")
+      .createIndex({ status: 1, createdAt: -1 }),
+
+    // Category listing
+    database
+      .collection("categories")
+      .createIndex({ isDeleted: 1, status: 1, createdAt: -1 }),
+
+    // Course listing, filtering, and ESR-ordered sorting
+    database.collection("courses").createIndex({
+      status: 1,
+      isDeleted: 1,
+      createdAt: -1,
+    }),
+    database.collection("courses").createIndex({
+      status: 1,
+      isDeleted: 1,
+      categoryId: 1,
+      createdAt: -1,
+    }),
+    database.collection("courses").createIndex({
+      status: 1,
+      isDeleted: 1,
+      price: 1,
+    }),
+    database.collection("courses").createIndex({
+      teacherId: 1,
+      isDeleted: 1,
+      status: 1,
+      createdAt: -1,
+    }),
+    database.collection("courses").createIndex({
+      isDeleted: 1,
+      createdAt: -1,
+    }),
+
+    // Sections & lessons curriculum lookups
     database
       .collection("sections")
       .createIndex({ courseId: 1, isDeleted: 1, order: 1 }),
     database
       .collection("lessons")
       .createIndex({ courseId: 1, sectionId: 1, isDeleted: 1, order: 1 }),
-    database.collection("orders").createIndex({ studentId: 1, createdAt: -1 }),
-    database.collection("enrollments").createIndex({ studentId: 1, status: 1 }),
-    // Published course listing
-    database.collection("courses").createIndex({
-      status: 1,
-      isDeleted: 1,
-      createdAt: -1,
-    }),
 
-    // Course price filtering
-    database.collection("courses").createIndex({
-      price: 1,
-      status: 1,
-      isDeleted: 1,
-    }),
+    // Orders listing and revenue aggregation
+    database
+      .collection("orders")
+      .createIndex({ studentId: 1, status: 1, createdAt: -1 }),
+    database.collection("orders").createIndex({ status: 1, createdAt: -1 }),
 
-    // Payment history
+    // Enrollments lookup by student or course
+    database
+      .collection("enrollments")
+      .createIndex({ studentId: 1, status: 1, enrolledAt: -1 }),
+    database.collection("enrollments").createIndex({ courseId: 1, status: 1 }),
+
+    // Payment history & admin payment queries
     database.collection("payments").createIndex({
       studentId: 1,
+      status: 1,
+      createdAt: -1,
+    }),
+    database.collection("payments").createIndex({
+      status: 1,
       createdAt: -1,
     }),
 
-    // Review listing
+    // Review listing (date & rating sorts)
     database.collection("reviews").createIndex({
       courseId: 1,
       isDeleted: 1,
+      createdAt: -1,
+    }),
+    database.collection("reviews").createIndex({
+      courseId: 1,
+      isDeleted: 1,
+      rating: -1,
       createdAt: -1,
     }),
 
@@ -108,6 +161,27 @@ const createDatabaseIndexes = async (): Promise<void> => {
         partialFilterExpression: {
           stripeCheckoutSessionId: { $type: "string" },
         },
+      },
+    ),
+
+    // Idempotent Stripe webhook event tracking
+    database
+      .collection("stripeEvents")
+      .createIndex({ eventId: 1 }, { unique: true }),
+
+    // At most one pending order/payment per student per course
+    database.collection("orders").createIndex(
+      { studentId: 1, courseId: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { status: "pending" },
+      },
+    ),
+    database.collection("payments").createIndex(
+      { studentId: 1, courseId: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { status: "pending" },
       },
     ),
   ]);
@@ -138,6 +212,31 @@ export const getDatabase = (): Db => {
   }
 
   return database;
+};
+
+/**
+ * Executes a multi-document operation inside a MongoDB ACID transaction
+ * when supported by the deployment (replica set / Atlas).
+ */
+export const withTransaction = async <T>(
+  operation: (session?: ClientSession) => Promise<T>,
+): Promise<T> => {
+  const session = client.startSession();
+
+  try {
+    let result!: T;
+    await session.withTransaction(async () => {
+      result = await operation(session);
+    });
+    return result;
+  } catch (error) {
+    if (error instanceof MongoServerError && error.code === 20) {
+      return operation(undefined);
+    }
+    throw error;
+  } finally {
+    await session.endSession();
+  }
 };
 
 export const closeDatabase = async (): Promise<void> => {

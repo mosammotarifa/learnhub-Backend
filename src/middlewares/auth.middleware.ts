@@ -34,10 +34,10 @@ export const authenticate = (
         return;
       }
 
-      if (session.user.status === "suspended") {
+      if (session.user.status !== "active") {
         res.status(403).json({
           success: false,
-          message: "Your account has been suspended",
+          message: "Your account is suspended or inactive",
         });
         return;
       }
