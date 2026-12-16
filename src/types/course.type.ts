@@ -8,6 +8,8 @@ export type CourseStatus =
   | "published"
   | "archived";
 
+export type CourseLevel = "beginner" | "intermediate" | "advanced";
+
 export interface Course {
   _id: ObjectId;
   teacherId: string;
@@ -20,15 +22,20 @@ export interface Course {
   thumbnail: string;
 
   language: string;
-  level: "beginner" | "intermediate" | "advanced";
+  level: CourseLevel;
+
+  requirements: string[];
+  learningOutcomes: string[];
 
   price: number;
+  currency: "usd";
   duration: number;
 
   status: CourseStatus;
   rejectionReason: string | null;
   reviewedBy: string | null;
-reviewedAt: Date | null;
+  reviewedAt: Date | null;
+  publishedAt: Date | null;
 
   isDeleted: boolean;
 
@@ -44,7 +51,24 @@ export interface CreateCourseBody {
   description: string;
   thumbnail: string;
   language: string;
-  level: "beginner" | "intermediate" | "advanced";
+  level: CourseLevel;
+  requirements: string[];
+  learningOutcomes: string[];
   price: number;
   duration: number;
+}
+
+export interface UpdateCourseBody {
+  categoryId?: string;
+  title?: string;
+  slug?: string;
+  subtitle?: string;
+  description?: string;
+  thumbnail?: string;
+  language?: string;
+  level?: CourseLevel;
+  requirements?: string[];
+  learningOutcomes?: string[];
+  price?: number;
+  duration?: number;
 }

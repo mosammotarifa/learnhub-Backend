@@ -113,7 +113,6 @@ const updateCategory: RequestHandler = async (req, res, next) => {
       const duplicateSlug = await categories.findOne({
         slug: validation.data.slug,
         _id: { $ne: existingCategory._id },
-        isDeleted: false,
       });
 
       if (duplicateSlug) {

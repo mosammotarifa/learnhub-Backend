@@ -3,11 +3,12 @@ import type { RequestHandler } from "express";
 import { ObjectId } from "mongodb";
 import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
-import { createCheckoutSchema } from "../validations/payment.validation.js";
+import { createCheckoutSchema, paymentQuerySchema } from "../validations/payment.validation.js";
 import { Course } from "../types/course.type.js";
 import { Order } from "../types/order.type.js";
 import { Payment } from "../types/payment.type.js";
 import { stripe } from "../config/stripe.js";
+import { env } from "../config/env.js";
 
 
 
@@ -21,7 +22,12 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
   const parsed = createCheckoutSchema.safeParse(req.body);
 
   if (!parsed.success) {
-    throw new AppError("Validation failed", 400, parsed.error.issues);
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: parsed.error.issues,
+    });
+    return;
   }
 
   const courseId = new ObjectId(parsed.data.courseId);
@@ -48,7 +54,8 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
     throw new AppError("You are already enrolled in this course", 409);
   }
 
-  // Convert USD to cents
+  // Convert course price to smallest currency unit
+  const currency = env.STRIPE_CURRENCY.toLowerCase();
   const amount = Math.round(course.price * 100);
 
   if (amount <= 0) {
@@ -64,7 +71,7 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
     studentId: req.user.id,
     courseId,
     amount,
-    currency: "usd",
+    currency,
     status: "pending",
     createdAt: now,
     updatedAt: now,
@@ -76,7 +83,7 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
     studentId: req.user.id,
     courseId,
     amount,
-    currency: "usd",
+    currency,
     provider: "stripe",
     status: "pending",
     stripeCheckoutSessionId: null,
@@ -93,11 +100,11 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
   try {
     const checkoutSession = await stripe.checkout.sessions.create({
       mode: "payment",
-      payment_method_types: ["card"],
+      allowed_payment_method_types: ["card"],
       line_items: [
         {
           price_data: {
-            currency: "usd",
+            currency,
             product_data: {
               name: course.title,
               description: course.subtitle,
@@ -154,4 +161,63 @@ export const createCheckoutSession: RequestHandler = async (req, res) => {
 
     throw error;
   }
+};
+// Student: Get my payment history
+export const getMyPayments: RequestHandler = async (req, res) => {
+  const parsed = paymentQuerySchema.safeParse(req.query);
+
+  if (!parsed.success) {
+    throw new AppError("Validation failed", 400);
+  }
+
+  const { page, limit, status } = parsed.data;
+  const studentId = req.user!.id;
+
+  const filter = {
+    studentId,
+    ...(status ? { status } : {}),
+  };
+
+  const database = getDatabase();
+
+  const [payments, totalPayments] = await Promise.all([
+    database
+      .collection<Payment>("payments")
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .toArray(),
+
+    database.collection<Payment>("payments").countDocuments(filter),
+  ]);
+
+  res.status(200).json({
+    success: true,
+    message: "Payment history retrieved successfully",
+    data: {
+      payments,
+      pagination: {
+        totalPayments,
+        currentPage: page,
+        totalPages: Math.ceil(totalPayments / limit),
+        limit,
+      },
+    },
+  });
+};
+
+// Admin: Get all payments
+export const getAllPayments: RequestHandler = async (_req, res) => {
+  const payments = await db()
+    .collection<Payment>("payments")
+    .find({})
+    .sort({ createdAt: -1 })
+    .toArray();
+
+  res.status(200).json({
+    success: true,
+    message: "All payments retrieved successfully",
+    data: payments,
+  });
 };

@@ -17,6 +17,13 @@ import { createSectionRoutes } from "./src/routes/section.route.js";
 import { createLessonRoutes } from "./src/routes/lesson.route.js";
 import { createOrderRoutes } from "./src/routes/order.route.js";
 import { createPaymentRoutes } from "./src/routes/payment.route.js";
+import paymentWebhookRouter from "./src/routes/payment.webhook.route.js";
+import { createEnrollmentRoutes } from "./src/routes/enrollment.route.js";
+import { createLessonProgressRoutes } from "./src/routes/lesson-progress.route.js";
+import { createReviewRoutes } from "./src/routes/review.route.js";
+import { createWishlistRoutes } from "./src/routes/wishlist.route.js";
+import { createDashboardRoutes } from "./src/routes/dashboard.route.js";
+import { createAdminUserRoutes } from "./src/routes/admin-user.route.js";
 
 const startServer = async (): Promise<void> => {
   // 1. Connect MongoDB
@@ -45,6 +52,9 @@ const startServer = async (): Promise<void> => {
   // 7. Better Auth routes (before body parsers)
   app.all("/api/auth/*splat", toNodeHandler(auth));
 
+// Stripe webhook BEFORE JSON parser
+app.use("/api/v1/payments", paymentWebhookRouter);
+
   // 8. Body parsing
   app.use(express.json());
   app.use(express.urlencoded({ extended: true }));
@@ -60,6 +70,13 @@ const startServer = async (): Promise<void> => {
   apiRouter.use("/lessons", createLessonRoutes(auth));
   apiRouter.use("/orders", createOrderRoutes(auth));
   apiRouter.use("/payments", createPaymentRoutes(auth));
+  apiRouter.use("/enrollments", createEnrollmentRoutes(auth))
+  apiRouter.use("/lesson-progress", createLessonProgressRoutes(auth));
+  apiRouter.use("/reviews", createReviewRoutes(auth));
+  apiRouter.use("/wishlists", createWishlistRoutes(auth));
+  apiRouter.use("/dashboard", createDashboardRoutes(auth));
+  apiRouter.use("/admin/users", createAdminUserRoutes(auth));
+
   // 10. Not-found middleware
   app.use(notFoundHandler);
 

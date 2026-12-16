@@ -7,8 +7,8 @@ import { Section } from "../types/section.type.js";
 import { Course } from "../types/course.type.js";
 import { createLessonSchema, updateLessonSchema } from "../validations/lesson.validation.js";
 import { Lesson } from "../types/lesson.type.js";
+import type { Enrollment } from "../types/enrollment.type.js";
 import { parseObjectId } from "../utils/object-id.js";
-
 
 const db = () => getDatabase();
 
@@ -254,4 +254,184 @@ export const restoreLesson: RequestHandler = async (req, res) => {
     message: "Lesson restored successfully",
     data: restoredLesson,
   });
+};
+
+const verifyLearningAccess = async (
+  courseId: ObjectId,
+  user: Express.Request["user"],
+): Promise<void> => {
+  if (!user) {
+    throw new AppError("Authentication required", 401);
+  }
+
+  const course = await db().collection<Course>("courses").findOne({
+    _id: courseId,
+    isDeleted: false,
+  });
+
+  if (!course) {
+    throw new AppError("Course not found", 404);
+  }
+
+  const isAdmin = user.role === "admin";
+  const isApprovedOwner =
+    user.role === "teacher" &&
+    user.teacherApprovalStatus === "approved" &&
+    course.teacherId === user.id;
+
+  if (isAdmin || isApprovedOwner) {
+    return;
+  }
+
+  if (course.status !== "published") {
+    throw new AppError("Course not found or unavailable", 404);
+  }
+
+  const enrollment = await db()
+    .collection<Enrollment>("enrollments")
+    .findOne({
+      studentId: user.id,
+      courseId,
+      status: "active",
+    });
+
+  if (!enrollment) {
+    throw new AppError("You must be enrolled in this course to access lessons", 403);
+  }
+};
+
+// Get lessons in a section for enrolled student / course owner / admin
+export const getLearningSectionLessons: RequestHandler = async (req, res) => {
+  const sectionId = parseObjectId(req.params.sectionId, "section ID");
+
+  const section = await db().collection<Section>("sections").findOne({
+    _id: sectionId,
+    isDeleted: false,
+  });
+
+  if (!section) {
+    throw new AppError("Section not found", 404);
+  }
+
+  await verifyLearningAccess(section.courseId, req.user);
+
+  const lessons = await db()
+    .collection<Lesson>("lessons")
+    .find({
+      sectionId,
+      isDeleted: false,
+    })
+    .sort({ order: 1 })
+    .toArray();
+
+  res.status(200).json({
+    success: true,
+    message: "Section lessons retrieved successfully",
+    data: lessons,
+  });
+};
+
+// Get a single lesson for enrolled student / course owner / admin
+export const getLearningLessonById: RequestHandler = async (req, res) => {
+  const lessonId = parseObjectId(req.params.lessonId, "lesson ID");
+
+  const lesson = await db().collection<Lesson>("lessons").findOne({
+    _id: lessonId,
+    isDeleted: false,
+  });
+
+  if (!lesson) {
+    throw new AppError("Lesson not found", 404);
+  }
+
+  const section = await db().collection<Section>("sections").findOne({
+    _id: lesson.sectionId,
+    isDeleted: false,
+  });
+
+  if (!section) {
+    throw new AppError("Lesson section not found", 404);
+  }
+
+  await verifyLearningAccess(lesson.courseId, req.user);
+
+  res.status(200).json({
+    success: true,
+    message: "Lesson retrieved successfully",
+    data: lesson,
+  });
+};
+export const getEnrolledCourseLessons: RequestHandler = async (
+  req,
+  res,
+  next,
+) => {
+  try {
+    const courseId = parseObjectId(req.params.courseId, "course ID");
+    const studentId = req.user!.id;
+
+    const database = getDatabase();
+
+    // Check whether the course is published
+    const course = await database.collection<Course>("courses").findOne({
+      _id: courseId,
+      status: "published",
+      isDeleted: false,
+    });
+
+    if (!course) {
+      throw new AppError("Course not found", 404);
+    }
+
+    // Verify active enrollment
+    const enrollment = await database
+      .collection<Enrollment>("enrollments")
+      .findOne({
+        studentId,
+        courseId,
+        status: "active",
+      });
+
+    if (!enrollment) {
+      throw new AppError("You are not enrolled in this course", 403);
+    }
+
+    // Retrieve sections
+    const sections = await database
+      .collection<Section>("sections")
+      .find({
+        courseId,
+        isDeleted: false,
+      })
+      .sort({ order: 1 })
+      .toArray();
+
+    // Retrieve lessons for each section
+    const sectionsWithLessons = await Promise.all(
+      sections.map(async (section) => {
+        const lessons = await database
+          .collection<Lesson>("lessons")
+          .find({
+            sectionId: section._id,
+            courseId,
+            isDeleted: false,
+          })
+          .sort({ order: 1 })
+          .toArray();
+
+        return {
+          ...section,
+          lessons,
+        };
+      }),
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Course lessons retrieved successfully",
+      data: sectionsWithLessons,
+    });
+  } catch (error) {
+    next(error);
+  }
 };

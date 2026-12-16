@@ -185,5 +185,6 @@ const reviewApplication: RequestHandler = async (req, res, next) => {
     next(error);
   }
 };
+
   return { submitApplication, getApplications, reviewApplication };
 };

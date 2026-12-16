@@ -14,6 +14,10 @@ const envSchema = z.object({
   MONGODB_URI: z.string().min(1),
 
   DB_NAME: z.string().min(1),
+  STRIPE_SECRET_KEY: z.string().min(1),
+  STRIPE_WEBHOOK_SECRET: z.string().min(1),
+  STRIPE_SUCCESS_URL: z.url(),
+  STRIPE_CANCEL_URL: z.url(),
   STRIPE_CURRENCY: z.string().default("usd"),
   
   BETTER_AUTH_URL: z.url(),

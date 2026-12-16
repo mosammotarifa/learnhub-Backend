@@ -34,6 +34,14 @@ export const authenticate = (
         return;
       }
 
+      if (session.user.status === "suspended") {
+        res.status(403).json({
+          success: false,
+          message: "Your account has been suspended",
+        });
+        return;
+      }
+
       req.user = session.user;
       req.session = session.session;
 

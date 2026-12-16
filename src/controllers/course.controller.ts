@@ -1,15 +1,18 @@
 import type { RequestHandler } from "express";
+import {  type Filter } from "mongodb";
 import { ObjectId } from "mongodb";
-import { createCourseSchema } from "../validations/course.validator.js";
+import {
+  createCourseSchema,
+  reviewCourseSchema,
+  updateCourseSchema,
+} from "../validations/course.validator.js";
+import { courseQuerySchema } from "../validations/course-query.validation.js";
 import { getDatabase } from "../config/db.js";
 import { AppError } from "../utils/app-error.js";
 import { Course } from "../types/course.type.js";
 import { sendResponse } from "../utils/api-response.js";
 import { parseObjectId } from "../utils/object-id.js";
-import {
-  reviewCourseSchema,
-  updateCourseSchema,
-} from "../validations/category.validation.js";
+import { escapeRegex } from "../utils/regex.js";
 
 export const createCourseController = (): {
   createCourse: RequestHandler;
@@ -78,12 +81,19 @@ export const createCourseController = (): {
         subtitle: data.subtitle,
         description: data.description,
         thumbnail: data.thumbnail,
+        requirements: data.requirements,
+        learningOutcomes: data.learningOutcomes,
+
+        price: data.price,
+        currency: "usd",
+        duration: data.duration,
+
+        publishedAt: null,
 
         language: data.language,
         level: data.level,
 
-        price: data.price,
-        duration: data.duration,
+        
 
         status: "draft",
         rejectionReason: null,
@@ -448,28 +458,93 @@ export const createCourseController = (): {
     }
   };
 
-  const getPublishedCourses: RequestHandler = async (_req, res, next) => {
-    try {
-      const courses = getDatabase().collection<Course>("courses");
+const getPublishedCourses: RequestHandler = async (req, res, next) => {
+  try {
+    const validation = courseQuerySchema.safeParse(req.query);
 
-      const publishedCourses = await courses
-        .find({
-          status: "published",
-          isDeleted: false,
-        })
-        .sort({ createdAt: -1 })
-        .toArray();
-
-      sendResponse(
-        res,
-        200,
-        "Published courses retrieved successfully",
-        publishedCourses,
-      );
-    } catch (error) {
-      next(error);
+    if (!validation.success) {
+      res.status(400).json({
+        success: false,
+        message: "Invalid query parameters",
+        errors: validation.error.issues,
+      });
+      return;
     }
-  };
+
+    const {
+      search,
+      categoryId,
+      level,
+      minPrice,
+      maxPrice,
+      sort,
+      page,
+      limit,
+    } = validation.data;
+
+    const filter: Filter<Course> = {
+      status: "published",
+      isDeleted: false,
+    };
+
+    if (categoryId) {
+      filter.categoryId = new ObjectId(categoryId);
+    }
+
+    if (level) {
+      filter.level = level;
+    }
+
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      filter.price = {
+        ...(minPrice !== undefined ? { $gte: minPrice } : {}),
+        ...(maxPrice !== undefined ? { $lte: maxPrice } : {}),
+      };
+    }
+
+    if (search) {
+      const safeSearch = escapeRegex(search);
+      filter.$or = [
+        { title: { $regex: safeSearch, $options: "i" } },
+        { subtitle: { $regex: safeSearch, $options: "i" } },
+      ];
+    }
+
+    const sortOptions = {
+      newest: { createdAt: -1 },
+      oldest: { createdAt: 1 },
+      "price-low": { price: 1 },
+      "price-high": { price: -1 },
+    } as const;
+
+    const courses = getDatabase().collection<Course>("courses");
+
+    const [data, total] = await Promise.all([
+      courses
+        .find(filter)
+        .sort(sortOptions[sort])
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .toArray(),
+
+      courses.countDocuments(filter),
+    ]);
+
+    sendResponse(res, 200, "Published courses retrieved successfully", {
+      courses: data,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+        hasNextPage: page * limit < total,
+        hasPreviousPage: page > 1,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 
   const getCourseBySlug: RequestHandler = async (req, res, next) => {
     try {

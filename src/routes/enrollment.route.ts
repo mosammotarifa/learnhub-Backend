@@ -4,10 +4,10 @@ import { Router } from "express";
 import {
   getMyEnrollments,
   getAllEnrollments,
-} from "./enrollment.controller.js";
+} from "../controllers/enrollment.controller.js";
 
-import { authenticate } from "../../middlewares/auth.middleware.js";
-import { authorize } from "../../middlewares/role.middleware.js";
+import { authenticate } from "../middlewares/auth.middleware.js";
+import { authorize } from "../middlewares/role.middleware.js";
 
 export const createEnrollmentRoutes = (
   auth: Parameters<typeof authenticate>[0],

@@ -1,40 +1,37 @@
-
 import type { ObjectId } from "mongodb";
+
+export type LessonType = "lesson" | "lecture";
 
 export interface Lesson {
   _id: ObjectId;
-
   courseId: ObjectId;
   sectionId: ObjectId;
   teacherId: string;
-
   title: string;
+  type: LessonType;
   description: string;
   content: string;
   duration: number;
   order: number;
-
-  isPreview: boolean;
   isDeleted: boolean;
-
   createdAt: Date;
   updatedAt: Date;
 }
 
 export interface CreateLessonBody {
   title: string;
+  type: LessonType;
   description: string;
   content: string;
   duration: number;
   order: number;
-  isPreview: boolean;
 }
 
 export interface UpdateLessonBody {
   title?: string;
+  type?: LessonType;
   description?: string;
   content?: string;
   duration?: number;
   order?: number;
-  isPreview?: boolean;
 }
