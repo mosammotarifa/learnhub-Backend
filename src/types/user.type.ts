@@ -12,4 +12,5 @@ export type TeacherApprovalStatus =
 export interface UpdateUserBody {
   name?: string;
   image?: string | null;
+  phone?: string | null;
 }

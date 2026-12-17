@@ -1,6 +1,9 @@
 
 import { z } from "zod";
-import { paginationQueryFields } from "../utils/pagination.js";
+import {
+  emptyOrAllToUndefined,
+  paginationQueryFields,
+} from "../utils/pagination.js";
 
 export const createCheckoutSchema = z
   .object({
@@ -11,10 +14,11 @@ export const createCheckoutSchema = z
   .strict();
 export const paymentQuerySchema = z.object({
   ...paginationQueryFields,
-  status: z
-    .enum(["pending", "succeeded", "failed", "refunded"])
-    .optional(),
-}).strict();
+  status: z.preprocess(
+    emptyOrAllToUndefined,
+    z.enum(["pending", "succeeded", "failed", "refunded"]).optional(),
+  ),
+});
 export type CreateCheckoutInput = z.infer<
   typeof createCheckoutSchema
 >;

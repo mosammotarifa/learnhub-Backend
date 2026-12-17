@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { paginationQueryFields } from "../utils/pagination.js";
+import {
+  emptyToUndefined,
+  paginationQueryFields,
+} from "../utils/pagination.js";
 
 export const createCategorySchema = z
   .object({
@@ -58,11 +61,12 @@ export type UpdateCategoryStatusInput = z.infer<
   typeof updateCategoryStatusSchema
 >;
 
-export const categoryQuerySchema = z
-  .object({
-    ...paginationQueryFields,
-    status: z.enum(["active", "inactive", "all"]).default("active"),
-  })
-  .strict();
+export const categoryQuerySchema = z.object({
+  ...paginationQueryFields,
+  status: z.preprocess(
+    emptyToUndefined,
+    z.enum(["active", "inactive", "all"]).default("active"),
+  ),
+});
 
 export type CategoryQueryInput = z.infer<typeof categoryQuerySchema>;

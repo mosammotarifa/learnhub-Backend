@@ -4,6 +4,7 @@ import { AppError } from "../utils/app-error.js";
 import { Order } from "../types/order.type.js";
 import { orderQuerySchema } from "../validations/order.validation.js";
 import { buildPaginationMeta } from "../utils/pagination.js";
+import { reconcilePendingStudentPayments } from "../utils/payment-settlement.js";
 
 const db = () => getDatabase();
 
@@ -25,6 +26,8 @@ export const getMyOrders: RequestHandler = async (req, res) => {
   }
 
   const { page, limit, status } = parsed.data;
+  await reconcilePendingStudentPayments(db(), req.user.id);
+
   const filter = {
     studentId: req.user.id,
     ...(status ? { status } : {}),

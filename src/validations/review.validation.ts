@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { paginationQueryFields } from "../utils/pagination.js";
+import {
+  emptyToUndefined,
+  paginationQueryFields,
+} from "../utils/pagination.js";
 
 export const createReviewSchema = z
   .object({
@@ -17,10 +20,12 @@ export const updateReviewSchema = z
   .refine((data) => Object.keys(data).length > 0, {
     message: "At least one field is required",
   });
-  export const reviewQuerySchema = z
-  .object({
-    ...paginationQueryFields,
-    sort: z.enum(["newest", "oldest", "highest-rating", "lowest-rating"])
+export const reviewQuerySchema = z.object({
+  ...paginationQueryFields,
+  sort: z.preprocess(
+    emptyToUndefined,
+    z
+      .enum(["newest", "oldest", "highest-rating", "lowest-rating"])
       .default("newest"),
-  })
-  .strict();
+  ),
+});

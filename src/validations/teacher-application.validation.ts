@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { paginationQueryFields } from "../utils/pagination.js";
+import {
+  emptyOrAllToUndefined,
+  paginationQueryFields,
+} from "../utils/pagination.js";
 
 export const createTeacherApplicationSchema = z
   .object({
@@ -53,12 +56,13 @@ export type ReviewTeacherApplicationInput = z.infer<
   typeof reviewTeacherApplicationSchema
 >;
 
-export const teacherApplicationQuerySchema = z
-  .object({
-    ...paginationQueryFields,
-    status: z.enum(["pending", "approved", "rejected"]).optional(),
-  })
-  .strict();
+export const teacherApplicationQuerySchema = z.object({
+  ...paginationQueryFields,
+  status: z.preprocess(
+    emptyOrAllToUndefined,
+    z.enum(["pending", "approved", "rejected"]).optional(),
+  ),
+});
 
 export type TeacherApplicationQueryInput = z.infer<
   typeof teacherApplicationQuerySchema

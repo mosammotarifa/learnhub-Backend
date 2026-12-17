@@ -9,7 +9,7 @@ export const addToWishlistSchema = z
   })
   .strict();
 
-export const wishlistQuerySchema = z.object(paginationQueryFields).strict();
+export const wishlistQuerySchema = z.object(paginationQueryFields);
 
 export type AddToWishlistInput = z.infer<typeof addToWishlistSchema>;
 export type WishlistQueryInput = z.infer<typeof wishlistQuerySchema>;

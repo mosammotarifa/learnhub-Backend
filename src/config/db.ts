@@ -16,18 +16,32 @@ const createDatabaseIndexes = async (): Promise<void> => {
   }
 
   await Promise.all([
-    // Unique course slugs
-    database.collection("courses").createIndex({ slug: 1 }, { unique: true }),
+    // Unique course slugs (ignores legacy documents without a string slug)
+    database.collection("courses").createIndex(
+      { slug: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { slug: { $type: "string" } },
+      },
+    ),
 
-    // Unique category slugs
-    database
-      .collection("categories")
-      .createIndex({ slug: 1 }, { unique: true }),
+    // Unique category slugs (ignores legacy documents without a string slug)
+    database.collection("categories").createIndex(
+      { slug: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { slug: { $type: "string" } },
+      },
+    ),
 
-    // One enrollment per student per course
-    database
-      .collection("enrollments")
-      .createIndex({ studentId: 1, courseId: 1 }, { unique: true }),
+    // One enrollment per student per course (ignores legacy documents without studentId)
+    database.collection("enrollments").createIndex(
+      { studentId: 1, courseId: 1 },
+      {
+        unique: true,
+        partialFilterExpression: { studentId: { $type: "string" } },
+      },
+    ),
 
     // One review per student per course
     database
@@ -59,9 +73,19 @@ const createDatabaseIndexes = async (): Promise<void> => {
       .createIndex({ role: 1, status: 1, createdAt: -1 }),
     database.collection("user").createIndex({ status: 1, createdAt: -1 }),
 
+    // One teacher profile per teacher user
+    database
+      .collection("teacherProfiles")
+      .createIndex({ userId: 1 }, { unique: true }),
+
     // Teacher application listings and pending counts
     database
       .collection("teacherApplications")
+      .createIndex({ status: 1, createdAt: -1 }),
+
+    // Teacher profile listings by status
+    database
+      .collection("teacherProfiles")
       .createIndex({ status: 1, createdAt: -1 }),
 
     // Category listing

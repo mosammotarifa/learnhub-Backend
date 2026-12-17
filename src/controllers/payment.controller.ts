@@ -10,6 +10,7 @@ import { Payment } from "../types/payment.type.js";
 import { stripe } from "../config/stripe.js";
 import { env } from "../config/env.js";
 import { buildPaginationMeta } from "../utils/pagination.js";
+import { reconcilePendingStudentPayments } from "../utils/payment-settlement.js";
 
 
 
@@ -270,6 +271,8 @@ export const getMyPayments: RequestHandler = async (req, res) => {
 
   const { page, limit, status } = parsed.data;
   const studentId = req.user!.id;
+
+  await reconcilePendingStudentPayments(db(), studentId);
 
   const filter = {
     studentId,

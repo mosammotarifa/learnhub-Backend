@@ -42,6 +42,12 @@ export const createAuth = () => {
           defaultValue: "not_applied",
           input: false,
         },
+
+        phone: {
+          type: "string",
+          required: false,
+          input: true,
+        },
       },
     },
 

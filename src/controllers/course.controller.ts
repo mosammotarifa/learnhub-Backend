@@ -479,6 +479,22 @@ export const createCourseController = (): {
     }
   };
 
+  const courseSortOptions = {
+    newest: { createdAt: -1 },
+    oldest: { createdAt: 1 },
+    "price-low": { price: 1 },
+    "price-high": { price: -1 },
+  } as const;
+
+  const applyCourseSearch = (filter: Filter<Course>, search?: string): void => {
+    if (!search) return;
+    const safeSearch = escapeRegex(search);
+    filter.$or = [
+      { title: { $regex: safeSearch, $options: "i" } },
+      { subtitle: { $regex: safeSearch, $options: "i" } },
+    ];
+  };
+
   const getMyCourses: RequestHandler = async (req, res, next) => {
     try {
       const validation = teacherCourseQuerySchema.safeParse(req.query);
@@ -492,26 +508,21 @@ export const createCourseController = (): {
         return;
       }
 
-      const { page, limit, status, search } = validation.data;
+      const { page, limit, status, categoryId, sort, search } = validation.data;
       const courses = getDatabase().collection<Course>("courses");
       const filter: Filter<Course> = {
         teacherId: req.user!.id,
         isDeleted: false,
         ...(status ? { status } : {}),
+        ...(categoryId ? { categoryId: new ObjectId(categoryId) } : {}),
       };
 
-      if (search) {
-        const safeSearch = escapeRegex(search);
-        filter.$or = [
-          { title: { $regex: safeSearch, $options: "i" } },
-          { subtitle: { $regex: safeSearch, $options: "i" } },
-        ];
-      }
+      applyCourseSearch(filter, search);
 
       const [myCourses, total] = await Promise.all([
         courses
           .find(filter)
-          .sort({ createdAt: -1 })
+          .sort(courseSortOptions[sort])
           .skip((page - 1) * limit)
           .limit(limit)
           .toArray(),
@@ -571,27 +582,14 @@ const getPublishedCourses: RequestHandler = async (req, res, next) => {
       };
     }
 
-    if (search) {
-      const safeSearch = escapeRegex(search);
-      filter.$or = [
-        { title: { $regex: safeSearch, $options: "i" } },
-        { subtitle: { $regex: safeSearch, $options: "i" } },
-      ];
-    }
-
-    const sortOptions = {
-      newest: { createdAt: -1 },
-      oldest: { createdAt: 1 },
-      "price-low": { price: 1 },
-      "price-high": { price: -1 },
-    } as const;
+    applyCourseSearch(filter, search);
 
     const courses = getDatabase().collection<Course>("courses");
 
     const [data, total] = await Promise.all([
       courses
         .find(filter)
-        .sort(sortOptions[sort])
+        .sort(courseSortOptions[sort])
         .skip((page - 1) * limit)
         .limit(limit)
         .toArray(),
@@ -689,7 +687,7 @@ const getPublishedCourses: RequestHandler = async (req, res, next) => {
         return;
       }
 
-      const { page, limit, status, categoryId, search } = validation.data;
+      const { page, limit, status, categoryId, sort, search } = validation.data;
       const courses = getDatabase().collection<Course>("courses");
       const filter: Filter<Course> = {
         isDeleted: false,
@@ -697,18 +695,12 @@ const getPublishedCourses: RequestHandler = async (req, res, next) => {
         ...(categoryId ? { categoryId: new ObjectId(categoryId) } : {}),
       };
 
-      if (search) {
-        const safeSearch = escapeRegex(search);
-        filter.$or = [
-          { title: { $regex: safeSearch, $options: "i" } },
-          { subtitle: { $regex: safeSearch, $options: "i" } },
-        ];
-      }
+      applyCourseSearch(filter, search);
 
       const [allCourses, total] = await Promise.all([
         courses
           .find(filter)
-          .sort({ createdAt: -1 })
+          .sort(courseSortOptions[sort])
           .skip((page - 1) * limit)
           .limit(limit)
           .toArray(),

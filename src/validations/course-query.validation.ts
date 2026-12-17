@@ -1,28 +1,61 @@
 import { z } from "zod";
-import { paginationQueryFields } from "../utils/pagination.js";
+import {
+  emptyOrAllToUndefined,
+  emptyToUndefined,
+  paginationQueryFields,
+} from "../utils/pagination.js";
+
+const courseStatusSchema = z.enum([
+  "draft",
+  "pending",
+  "approved",
+  "rejected",
+  "published",
+  "archived",
+]);
+
+const courseSortSchema = z
+  .enum(["newest", "oldest", "price-low", "price-high"])
+  .default("newest");
+
+const optionalObjectIdSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .regex(/^[0-9a-fA-F]{24}$/, "Invalid category ID")
+    .optional(),
+);
+
+const optionalSearchSchema = z.preprocess(
+  emptyToUndefined,
+  z.string().trim().max(100).optional(),
+);
 
 export const courseQuerySchema = z
   .object({
-    search: z.string().trim().max(100).optional(),
+    search: optionalSearchSchema,
 
-    categoryId: z
-      .string()
-      .regex(/^[0-9a-fA-F]{24}$/, "Invalid category ID")
-      .optional(),
+    categoryId: optionalObjectIdSchema,
 
-    level: z.enum(["beginner", "intermediate", "advanced"]).optional(),
+    level: z.preprocess(
+      emptyOrAllToUndefined,
+      z.enum(["beginner", "intermediate", "advanced"]).optional(),
+    ),
 
-    minPrice: z.coerce.number().min(0).optional(),
+    minPrice: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().min(0).optional(),
+    ),
 
-    maxPrice: z.coerce.number().min(0).optional(),
+    maxPrice: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().min(0).optional(),
+    ),
 
-    sort: z
-      .enum(["newest", "oldest", "price-low", "price-high"])
-      .default("newest"),
+    sort: z.preprocess(emptyToUndefined, courseSortSchema),
 
     ...paginationQueryFields,
   })
-  .strict()
   .refine(
     (data) =>
       data.minPrice === undefined ||
@@ -36,43 +69,21 @@ export const courseQuerySchema = z
 
 export type CourseQueryInput = z.infer<typeof courseQuerySchema>;
 
-export const teacherCourseQuerySchema = z
-  .object({
-    ...paginationQueryFields,
-    status: z
-      .enum([
-        "draft",
-        "pending",
-        "approved",
-        "rejected",
-        "published",
-        "archived",
-      ])
-      .optional(),
-    search: z.string().trim().max(100).optional(),
-  })
-  .strict();
+export const teacherCourseQuerySchema = z.object({
+  ...paginationQueryFields,
+  status: z.preprocess(emptyOrAllToUndefined, courseStatusSchema.optional()),
+  categoryId: optionalObjectIdSchema,
+  sort: z.preprocess(emptyToUndefined, courseSortSchema),
+  search: optionalSearchSchema,
+});
 
-export const adminCourseQuerySchema = z
-  .object({
-    ...paginationQueryFields,
-    status: z
-      .enum([
-        "draft",
-        "pending",
-        "approved",
-        "rejected",
-        "published",
-        "archived",
-      ])
-      .optional(),
-    categoryId: z
-      .string()
-      .regex(/^[0-9a-fA-F]{24}$/, "Invalid category ID")
-      .optional(),
-    search: z.string().trim().max(100).optional(),
-  })
-  .strict();
+export const adminCourseQuerySchema = z.object({
+  ...paginationQueryFields,
+  status: z.preprocess(emptyOrAllToUndefined, courseStatusSchema.optional()),
+  categoryId: optionalObjectIdSchema,
+  sort: z.preprocess(emptyToUndefined, courseSortSchema),
+  search: optionalSearchSchema,
+});
 
 export type TeacherCourseQueryInput = z.infer<typeof teacherCourseQuerySchema>;
 export type AdminCourseQueryInput = z.infer<typeof adminCourseQuerySchema>;

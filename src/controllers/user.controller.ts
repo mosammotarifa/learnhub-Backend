@@ -1,11 +1,8 @@
-
 import type { RequestHandler } from "express";
 import { fromNodeHeaders } from "better-auth/node";
 import { createAuth } from "../lib/auth.js";
 import { updateUserSchema } from "../validations/user.validation.js";
 import { sendResponse } from "../utils/api-response.js";
-
-
 
 type AuthInstance = ReturnType<typeof createAuth>;
 
@@ -25,16 +22,25 @@ export const createUserController = (
         return;
       }
 
-      const updatedUser = await auth.api.updateUser({
-        headers: fromNodeHeaders(req.headers),
-        body: validation.data,
+      const { name, image, phone } = validation.data;
+      const headers = fromNodeHeaders(req.headers);
+
+      const updateResult = await auth.api.updateUser({
+        headers,
+        body: {
+          ...(name !== undefined ? { name } : {}),
+          ...(image !== undefined ? { image } : {}),
+          ...(phone !== undefined ? { phone } : {}),
+        },
       });
+
+      const refreshedSession = await auth.api.getSession({ headers });
 
       sendResponse(
         res,
         200,
         "Profile updated successfully",
-        updatedUser,
+        refreshedSession?.user ?? updateResult,
       );
     } catch (error) {
       next(error);

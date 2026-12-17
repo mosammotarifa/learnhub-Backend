@@ -5,6 +5,7 @@ import { AppError } from "../utils/app-error.js";
 import type { Enrollment } from "../types/enrollment.type.js";
 import { enrollmentQuerySchema } from "../validations/enrollment.validation.js";
 import { buildPaginationMeta } from "../utils/pagination.js";
+import { reconcilePendingStudentPayments } from "../utils/payment-settlement.js";
 
 const db = () => getDatabase();
 
@@ -26,6 +27,8 @@ export const getMyEnrollments: RequestHandler = async (req, res) => {
   }
 
   const { page, limit, status } = parsed.data;
+  await reconcilePendingStudentPayments(db(), req.user.id);
+
   const filter = {
     studentId: req.user.id,
     status: status ?? "active",

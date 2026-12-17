@@ -1,58 +1,16 @@
 import type { RequestHandler } from "express";
 import Stripe from "stripe";
-import {
-  type ClientSession,
-  type Collection,
-  MongoServerError,
-  ObjectId,
-} from "mongodb";
+import { type ClientSession, MongoServerError, ObjectId } from "mongodb";
 
 import { stripe } from "./stripe.js";
 import { env } from "./env.js";
-import { getDatabase, withTransaction } from "./db.js";
+import { getDatabase } from "./db.js";
+import {
+  failPendingCheckout,
+  settlePaidCheckoutSession,
+} from "../utils/payment-settlement.js";
 
-import type { Payment } from "../types/payment.type.js";
-import type { Order } from "../types/order.type.js";
-import type { Enrollment } from "../types/enrollment.type.js";
 import type { StripeWebhookEvent } from "../types/stripe-event.type.js";
-
-const ensureEnrollment = async (
-  enrollments: Collection<Enrollment>,
-  params: {
-    studentId: string;
-    courseId: ObjectId;
-    orderId: ObjectId;
-    paymentId: ObjectId;
-    now: Date;
-  },
-  session?: ClientSession,
-): Promise<void> => {
-  await enrollments.updateOne(
-    {
-      studentId: params.studentId,
-      courseId: params.courseId,
-    },
-    {
-      $set: {
-        orderId: params.orderId,
-        paymentId: params.paymentId,
-        status: "active",
-        enrolledAt: params.now,
-        updatedAt: params.now,
-      },
-      $setOnInsert: {
-        _id: new ObjectId(),
-        studentId: params.studentId,
-        courseId: params.courseId,
-        createdAt: params.now,
-      },
-    },
-    {
-      upsert: true,
-      ...(session ? { session } : {}),
-    },
-  );
-};
 
 export const stripeWebhook: RequestHandler = async (req, res) => {
   const signature = req.headers["stripe-signature"];
@@ -183,42 +141,14 @@ export const stripeWebhook: RequestHandler = async (req, res) => {
         return;
       }
 
-      const eventNow = new Date();
-
-      await withTransaction(async (txSession) => {
-        const txOpts = txSession ? { session: txSession } : {};
-
-        await db.collection<Payment>("payments").updateOne(
-          {
-            _id: new ObjectId(paymentId),
-            stripeCheckoutSessionId: session.id,
-            status: "pending",
-          },
-          {
-            $set: {
-              status: "failed",
-              failureReason: "Checkout expired or payment failed",
-              updatedAt: eventNow,
-            },
-          },
-          txOpts,
-        );
-
-        await db.collection<Order>("orders").updateOne(
-          {
-            _id: new ObjectId(orderId),
-            status: "pending",
-          },
-          {
-            $set: {
-              status: "failed",
-              updatedAt: eventNow,
-            },
-          },
-          txOpts,
-        );
-
-        await markEventStatus("processed", null, txSession);
+      await failPendingCheckout(db, {
+        paymentId: new ObjectId(paymentId),
+        orderId: new ObjectId(orderId),
+        stripeCheckoutSessionId: session.id,
+        failureReason: "Checkout expired or payment failed",
+        afterUpdate: async (txSession) => {
+          await markEventStatus("processed", null, txSession);
+        },
       });
 
       res.status(200).json({ received: true });
@@ -261,23 +191,24 @@ export const stripeWebhook: RequestHandler = async (req, res) => {
       return;
     }
 
-    const payments = db.collection<Payment>("payments");
-    const orders = db.collection<Order>("orders");
-    const enrollments = db.collection<Enrollment>("enrollments");
-
-    const paymentObjectId = new ObjectId(paymentId);
-    const orderObjectId = new ObjectId(orderId);
-    const courseObjectId = new ObjectId(courseId);
-
-    const payment = await payments.findOne({
-      _id: paymentObjectId,
-      orderId: orderObjectId,
+    const result = await settlePaidCheckoutSession(db, {
+      paymentId: new ObjectId(paymentId),
+      orderId: new ObjectId(orderId),
       studentId,
-      courseId: courseObjectId,
+      courseId: new ObjectId(courseId),
       stripeCheckoutSessionId: session.id,
+      stripePaymentIntentId:
+        typeof session.payment_intent === "string"
+          ? session.payment_intent
+          : null,
+      amountTotal: session.amount_total,
+      currency: session.currency,
+      afterSettlement: async (txSession) => {
+        await markEventStatus("processed", null, txSession);
+      },
     });
 
-    if (!payment) {
+    if (result.outcome === "not_found") {
       await markEventStatus("ignored", "Payment record not found");
       res.status(400).json({
         success: false,
@@ -286,38 +217,8 @@ export const stripeWebhook: RequestHandler = async (req, res) => {
       return;
     }
 
-    if (payment.status === "succeeded") {
-      await withTransaction(async (txSession) => {
-        await orders.updateOne(
-          { _id: orderObjectId, status: "pending" },
-          { $set: { status: "completed", updatedAt: new Date() } },
-          txSession ? { session: txSession } : {},
-        );
-
-        await ensureEnrollment(
-          enrollments,
-          {
-            studentId,
-            courseId: courseObjectId,
-            orderId: orderObjectId,
-            paymentId: paymentObjectId,
-            now: new Date(),
-          },
-          txSession,
-        );
-
-        await markEventStatus("processed", null, txSession);
-      });
-
-      res.status(200).json({ received: true, duplicate: true });
-      return;
-    }
-
-    if (payment.status !== "pending") {
-      await markEventStatus(
-        "ignored",
-        `Payment cannot be completed from status: ${payment.status}`,
-      );
+    if (result.outcome === "invalid_state") {
+      await markEventStatus("ignored", result.reason);
       res.status(400).json({
         success: false,
         message: "Payment record is not pending",
@@ -325,20 +226,7 @@ export const stripeWebhook: RequestHandler = async (req, res) => {
       return;
     }
 
-    const order = await orders.findOne({
-      _id: orderObjectId,
-      studentId,
-      courseId: courseObjectId,
-      status: "pending",
-      amount: payment.amount,
-      currency: payment.currency,
-    });
-
-    if (
-      !order ||
-      session.amount_total !== payment.amount ||
-      session.currency !== payment.currency
-    ) {
+    if (result.outcome === "mismatch") {
       await markEventStatus("ignored", "Payment details do not match order");
       res.status(400).json({
         success: false,
@@ -347,71 +235,10 @@ export const stripeWebhook: RequestHandler = async (req, res) => {
       return;
     }
 
-    const completedAt = new Date();
-
-    const wasDuplicate = await withTransaction(async (txSession) => {
-      const txOpts = txSession ? { session: txSession } : {};
-
-      const updatedPayment = await payments.findOneAndUpdate(
-        { _id: paymentObjectId, status: "pending" },
-        {
-          $set: {
-            status: "succeeded",
-            stripePaymentIntentId:
-              typeof session.payment_intent === "string"
-                ? session.payment_intent
-                : null,
-            updatedAt: completedAt,
-          },
-        },
-        { returnDocument: "after", ...txOpts },
-      );
-
-      if (!updatedPayment) {
-        await ensureEnrollment(
-          enrollments,
-          {
-            studentId,
-            courseId: courseObjectId,
-            orderId: orderObjectId,
-            paymentId: paymentObjectId,
-            now: completedAt,
-          },
-          txSession,
-        );
-        await markEventStatus("processed", null, txSession);
-        return true;
-      }
-
-      await orders.updateOne(
-        { _id: orderObjectId, status: "pending" },
-        {
-          $set: {
-            status: "completed",
-            updatedAt: completedAt,
-          },
-        },
-        txOpts,
-      );
-
-      await ensureEnrollment(
-        enrollments,
-        {
-          studentId,
-          courseId: courseObjectId,
-          orderId: orderObjectId,
-          paymentId: paymentObjectId,
-          now: completedAt,
-        },
-        txSession,
-      );
-
-      await markEventStatus("processed", null, txSession);
-      return false;
-    });
-
     res.status(200).json(
-      wasDuplicate ? { received: true, duplicate: true } : { received: true },
+      result.outcome === "duplicate"
+        ? { received: true, duplicate: true }
+        : { received: true },
     );
   } catch (error) {
     const reason =
