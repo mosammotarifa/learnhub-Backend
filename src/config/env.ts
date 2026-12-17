@@ -10,6 +10,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(5000),
 
   FRONTEND_URL: z.url(),
+  ALLOWED_ORIGINS: z.string().optional(),
 
   MONGODB_URI: z.string().min(1),
 
@@ -34,3 +35,14 @@ if (!parsedEnv.success) {
 }
 
 export const env = parsedEnv.data;
+
+export const allowedOrigins: string[] = [
+  ...new Set([
+    env.FRONTEND_URL.replace(/\/+$/, ""),
+    ...(env.ALLOWED_ORIGINS
+      ? env.ALLOWED_ORIGINS.split(",")
+          .map((origin) => origin.trim().replace(/\/+$/, ""))
+          .filter(Boolean)
+      : []),
+  ]),
+];

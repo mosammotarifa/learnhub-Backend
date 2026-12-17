@@ -3,10 +3,13 @@ import { APIError, betterAuth } from "better-auth";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { ObjectId } from "mongodb";
 
-import { env } from "../config/env.js";
+import { allowedOrigins, env } from "../config/env.js";
 import { getDatabase } from "../config/db.js";
 
 export const createAuth = () => {
+  const useCrossSiteCookies =
+    env.NODE_ENV === "production" && env.BETTER_AUTH_URL.startsWith("https://");
+
   return betterAuth({
     database: mongodbAdapter(getDatabase()),
 
@@ -14,7 +17,7 @@ export const createAuth = () => {
 
     secret: env.BETTER_AUTH_SECRET,
 
-    trustedOrigins: [env.FRONTEND_URL],
+    trustedOrigins: allowedOrigins,
 
     emailAndPassword: {
       enabled: true,
@@ -54,6 +57,16 @@ export const createAuth = () => {
     session: {
       expiresIn: 60 * 60 * 24 * 7,
       updateAge: 60 * 60 * 24,
+    },
+
+    advanced: {
+      useSecureCookies: useCrossSiteCookies,
+      defaultCookieAttributes: {
+        httpOnly: true,
+        sameSite: useCrossSiteCookies ? "none" : "lax",
+        secure: useCrossSiteCookies,
+        path: "/",
+      },
     },
 
     databaseHooks: {

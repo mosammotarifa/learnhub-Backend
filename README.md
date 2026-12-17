@@ -40,6 +40,8 @@ NODE_ENV=development
 PORT=5000
 
 FRONTEND_URL=http://localhost:3000
+# Optional comma-separated extra frontend origins for production/previews
+# ALLOWED_ORIGINS=https://www.yourdomain.com,https://preview.yourdomain.com
 
 MONGODB_URI=mongodb+srv://<user>:<password>@<cluster>/<options>
 DB_NAME=learnhub
@@ -217,6 +219,7 @@ Base API prefix: `/api/v1` (Better Auth runs under `/api/auth`).
 ### Authentication (`/api/auth`)
 
 - Handled by Better Auth via `app.all("/api/auth/*splat", toNodeHandler(auth))` mounted before `express.json()`.
+- Express sets `app.set("trust proxy", 1)` for reverse-proxy HTTPS deployments, and Better Auth configures cross-site cookies (`sameSite: "none"`, `secure: true`) when `NODE_ENV=production` and `BETTER_AUTH_URL` uses `https://` (`sameSite: "lax"` locally).
 
 ### Users (`/api/v1/users`)
 

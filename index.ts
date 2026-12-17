@@ -3,7 +3,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
-import { env } from "./src/config/env.js";
+import { allowedOrigins, env } from "./src/config/env.js";
 import { notFoundHandler } from "./src/middlewares/not-found.middleware.js";
 import { errorHandler } from "./src/middlewares/global-error.middleware.js";
 import { toNodeHandler } from "better-auth/node";
@@ -35,6 +35,7 @@ const startServer = async (): Promise<void> => {
 
   // 3. Create Express application
   const app = express();
+  app.set("trust proxy", 1);
 
   // 4. Security headers
   app.use(helmet());
@@ -42,7 +43,7 @@ const startServer = async (): Promise<void> => {
   // 5. CORS
   app.use(
     cors({
-      origin: env.FRONTEND_URL,
+      origin: allowedOrigins,
       credentials: true,
     }),
   );
